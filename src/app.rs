@@ -235,6 +235,10 @@ pub struct Workspace {
     pub rename: Option<Rename>,
     /// Last-frame bounds of each row's "…" button, to hang its menu from.
     pub more_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
+    /// Sidebar / header "+" file-actions menu: the trigger id while open.
+    pub file_menu: Option<String>,
+    /// Last-frame bounds of each "+" that can open that menu.
+    pub file_add_bounds: Rc<RefCell<HashMap<String, Bounds<Pixels>>>>,
     /// Header "…" menu and its open submenu.
     pub doc_menu: bool,
     pub doc_sub: Option<DocSub>,
@@ -410,6 +414,8 @@ impl Workspace {
             row_menu: None,
             rename: None,
             more_bounds: Default::default(),
+            file_menu: None,
+            file_add_bounds: Default::default(),
             doc_menu: false,
             doc_sub: None,
             doc_sub_bounds: Rc::new(Cell::new(None)),
@@ -1244,6 +1250,7 @@ impl Workspace {
                                 .on_click(cx.listener(|w, _, _, cx| {
                                     w.doc_menu = !w.doc_menu;
                                     w.doc_sub = None;
+                                    w.file_menu = None;
                                     cx.notify();
                                 })),
                         )
@@ -1253,10 +1260,24 @@ impl Workspace {
                             .tip_label(crate::settings::text("搜索(⌘ + J)").into(), TipSide::Below)
                             .on_click(cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(FocusSearch), cx))),
                     )
-                    .child(
-                        // Straight to a new document: no 新建 menu, as 导入 is rare.
-                        seg("doc-new", "plus").tip(crate::settings::tr("新建文档", "New document"), None).on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx))),
-                    ).into_any_element()
+                    .child({
+                        let record = self.file_add_bounds.clone();
+                        let open = self.file_menu.as_deref() == Some("doc-new");
+                        // Same file-actions menu as the sidebar "+".
+                        seg("doc-new", "plus")
+                            .relative()
+                            .when(open, |d| d.bg(Theme::fill_hover()))
+                            .when(!open, |d| d.tip(crate::settings::tr("文件", "File"), None))
+                            .child(canvas(move |b, _, _| { record.borrow_mut().insert("doc-new".into(), b); }, |_, _, _, _| {}).absolute().inset_0())
+                            .on_mouse_down(MouseButton::Left, cx.listener(|w, _, _, cx| {
+                                cx.stop_propagation();
+                                w.doc_menu = false;
+                                w.doc_sub = None;
+                                w.row_menu = None;
+                                w.file_menu = if w.file_menu.as_deref() == Some("doc-new") { None } else { Some("doc-new".into()) };
+                                cx.notify();
+                            }))
+                    }).into_any_element()
             )
     }
 }
@@ -1270,6 +1291,7 @@ impl Render for Workspace {
         self.native_sidebar.sync(if self.sidebar_open { self.sidebar_w(window) } else { 0. }, window);
         let sidebar = if self.sidebar_open { Some(if matches!(self.view, View::Settings | View::Trash) { self.render_settings_sidebar(window, cx) } else { self.render_sidebar(window, cx) }) } else { None };
         let row_menu = self.render_row_menu(window, cx);
+        let file_menu = self.render_file_menu(window, cx);
         let resize = self.sidebar_open.then(|| self.render_resize_handle(window, cx));
         let resize_overlay = self.render_resize_overlay(cx);
         let search = self.render_search(window, cx);
@@ -1388,6 +1410,12 @@ impl Render for Workspace {
             .capture_key_down(cx.listener(|w, ev: &KeyDownEvent, _, cx| {
                 if w.record_shortcut(ev, cx) { return; }
                 // Esc cancels a confirmation dialog.
+                if ev.keystroke.key == "escape" && w.file_menu.is_some() {
+                    w.file_menu = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 if ev.keystroke.key == "escape" && (w.confirm.is_some() || w.export_md.is_some() || w.import_link.is_some() || w.nutstore_auth.is_some() || w.nutstore_import.is_some()) {
                     w.confirm = None;
                     w.after_save = None;
@@ -1419,6 +1447,7 @@ impl Render for Workspace {
             .children(resize)
             .children(crate::ui::window_controls(window))
             .children(row_menu)
+            .children(file_menu)
             .children(doc_menu)
             .children(mode_menu)
             .children(doc_info)

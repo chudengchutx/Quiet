@@ -329,8 +329,8 @@ impl Workspace {
     }
 
     /// Section header: the title folds the list (an
-    /// arrow appears on hover); 我的文档 has "+" and 批量操作 on the right,
-    /// laid out so the last one lines up with the rows' "…".
+    /// arrow appears on hover); 我的文档 has a file-actions "+" and 批量操作
+    /// on the right, laid out so the last one lines up with the rows' "…".
     fn section(&self, idx: usize, title: &'static str, cx: &mut Context<Self>) -> Div {
         let group = SharedString::from(format!("section-{idx}"));
         let folded = self.folded[idx];
@@ -344,6 +344,26 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|s| s.bg(Theme::sidebar_hover()))
                 .child(icon(name, 16., Theme::text_caption()))
+        };
+        // The "+" opens the same actions as the 文件 menu (except 关闭窗口).
+        let file_add = |id: &'static str| {
+            let record = self.file_add_bounds.clone();
+            let open = self.file_menu.as_deref() == Some(id);
+            trigger(id, "plus")
+                .relative()
+                .ml(px(2.))
+                .mr(px(4.))
+                .when(open, |d| d.bg(Theme::sidebar_hover()))
+                .when(!open, |d| d.tip(crate::settings::tr("文件", "File"), None))
+                .child(canvas(move |b, _, _| { record.borrow_mut().insert(id.into(), b); }, |_, _, _, _| {}).absolute().inset_0())
+                .on_mouse_down(MouseButton::Left, cx.listener(move |w, _, _, cx| {
+                    cx.stop_propagation();
+                    w.row_menu = None;
+                    w.doc_menu = false;
+                    w.doc_sub = None;
+                    w.file_menu = if w.file_menu.as_deref() == Some(id) { None } else { Some(id.into()) };
+                    cx.notify();
+                }))
         };
         let row = div().h(px(SECTION_H)).pl(px(4.)).pt(px(SECTION_TOP)).flex().items_center().group(group.clone());
         if let (1, Some(sel)) = (idx, self.batch.as_ref()) {
@@ -394,7 +414,7 @@ impl Workspace {
                             cx.notify();
                         })),
                 )
-                .child(trigger("section-add", "plus").ml(px(2.)).mr(px(4.)).tip(crate::settings::tr("新建文档", "New document"), None).on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx))));
+                .child(file_add("section-add"));
         }
         row.child(
             div()
@@ -427,7 +447,7 @@ impl Workspace {
                 w.row_menu = None;
                 cx.notify();
             })))
-            .child(trigger("section-add", "plus").ml(px(2.)).mr(px(4.)).tip(crate::settings::tr("新建文档", "New document"), None).on_click(cx.listener(|w, _, window, cx| w.new_doc(window, cx))))
+            .child(file_add("section-add"))
         })
     }
 
@@ -517,6 +537,7 @@ impl Workspace {
                     if batch && !w.batch.as_ref().is_some_and(|b| b.contains(&id2)) && !w.toggle_check(&id2) {
                         return;
                     }
+                    w.file_menu = None;
                     w.row_menu = Some(RowMenu { id: id2.clone(), pos: ev.position, corner: Corner::TopLeft, sub: false, batch });
                     cx.notify();
                 }),
@@ -552,6 +573,7 @@ impl Workspace {
                     // Hang the menu from the button; a negative x marks "from the button".
                     let b = lookup.borrow().get(&slot2).copied();
                     let pos = b.map_or(ev.position, |b| point(-b.left() - px(1.), b.top()));
+                    w.file_menu = None;
                     w.row_menu = Some(RowMenu { id: id.clone(), pos, corner: Corner::TopLeft, sub: false, batch: false });
                     cx.notify();
                 }),
@@ -857,5 +879,65 @@ impl Workspace {
             self.row_sub_bounds.set(None);
         }
         out
+    }
+
+    /// Dropdown from the sidebar or header "+": the 文件 menu actions.
+    pub(crate) fn render_file_menu(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let Some(key) = self.file_menu.as_deref() else { return vec![] };
+        let Some(btn) = self.file_add_bounds.borrow().get(key).copied() else { return vec![] };
+        let item = |id: &'static str, ic: &'static str, label: &'static str| {
+            let g = SharedString::from(id);
+            crate::ui::menu_row(id, g.clone())
+                .mx(px(0.))
+                .text_color(Theme::text())
+                .child(icon(ic, 16., Theme::text_code()).group_hover(g.clone(), |s| s.text_color(gpui::white())))
+                .child(div().flex_1().min_w_0().child(crate::ui::menu_label(label, g, gpui::white())))
+        };
+        let menu = popover()
+            .id("file-menu")
+            .occlude()
+            .w(px(200.))
+            .px(px(5.))
+            .py(px(crate::ui::MENU_PAD_Y))
+            .on_mouse_down_out(cx.listener(|w, ev: &MouseDownEvent, _, cx| {
+                if w.file_add_bounds.borrow().values().any(|b| b.contains(&ev.position)) {
+                    return;
+                }
+                w.file_menu = None;
+                cx.notify();
+            }))
+            .child(item("fm-new", "file-text", crate::settings::tr("新建文档", "New Document")).on_click(cx.listener(|w, _, window, cx| {
+                w.file_menu = None;
+                w.new_doc(window, cx);
+            })))
+            .child(item("fm-quick", "doc", crate::settings::tr("新建笔记窗口", "New Note Window")).on_click(cx.listener(|w, _, _, cx| {
+                w.file_menu = None;
+                cx.defer(|cx| crate::quick_note::open(cx));
+                cx.notify();
+            })))
+            .child(item("fm-import", "folder-input", crate::settings::tr("导入为文档…", "Import as Document…")).on_click(cx.listener(|w, _, window, cx| {
+                w.file_menu = None;
+                w.open_import(window, cx);
+            })))
+            .child(item("fm-feishu", "export", crate::settings::tr("从飞书链接导入…", "Import from Feishu Link…")).on_click(cx.listener(|w, _, window, cx| {
+                w.file_menu = None;
+                w.open_import_link(window, cx);
+            })))
+            .child(item("fm-nutstore", "folder", crate::settings::tr("从坚果云导入…", "Import from Nutstore…")).on_click(cx.listener(|w, _, window, cx| {
+                w.file_menu = None;
+                w.open_import_nutstore(window, cx);
+            })));
+        let vh = f32::from(window.viewport_size().height);
+        let menu_h = row_menu_height(5, 0);
+        let (origin, corner) = if f32::from(btn.bottom()) + 2. + menu_h > vh - 8. {
+            (point(btn.right(), btn.top() - px(2.)), Corner::BottomRight)
+        } else {
+            (point(btn.right(), btn.bottom() + px(2.)), Corner::TopRight)
+        };
+        vec![
+            deferred(anchored().anchor(corner).position(origin).snap_to_window_with_margin(px(8.)).child(menu))
+                .with_priority(2)
+                .into_any_element(),
+        ]
     }
 }
