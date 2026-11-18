@@ -41,6 +41,7 @@ mod trash;
 mod tree;
 mod ui;
 mod update;
+mod status_item;
 
 use fdl_core::{docxml, lang, markdown, model, palette, paste, store, time};
 
@@ -120,6 +121,7 @@ fn main() {
         if quick_enabled { quick_note::install(cx); }
         app::set_menus(cx);
         update::init(cx);
+        if !scripted { status_item::install(cx, open_main_window); }
         open_main_window(scripted, cx);
         cx.on_window_closed(move |cx| {
             if (!quick_enabled || !cfg!(target_os = "macos")) && cx.windows().is_empty() {

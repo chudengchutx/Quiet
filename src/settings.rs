@@ -39,10 +39,12 @@ pub struct Preferences {
     pub auto_update: bool,
     /// Light or dark look: "light", "dark", or empty to follow the system.
     pub appearance: String,
+    /// macOS: hide the Dock icon; the menu bar extra stays available.
+    pub hide_dock: bool,
 }
 
 impl Default for Preferences {
-    fn default() -> Self { Preferences { theme: String::new(), feishu: true, english: true, remote_images: true, quick_hotkey: true, auto_update: true, appearance: String::new() } }
+    fn default() -> Self { Preferences { theme: String::new(), feishu: true, english: true, remote_images: true, quick_hotkey: true, auto_update: true, appearance: String::new(), hide_dock: false } }
 }
 
 impl Preferences {
@@ -63,6 +65,7 @@ fn apply(p: Preferences) {
     ENGLISH.store(p.english, Ordering::Relaxed);
     // Before the themes are read (startup) the base comes from `feishu`.
     themes::select(&p.theme_id());
+    apply_dock_policy(p.hide_dock);
     *PREFS.write().unwrap() = Some(p);
 }
 
@@ -83,6 +86,21 @@ pub fn apply_appearance(pref: &str) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = pref;
+}
+
+/// Hide or show the Dock icon (macOS). Accessory policy keeps the menu bar extra.
+pub fn apply_dock_policy(hide: bool) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc::{class, msg_send, sel, sel_impl};
+        use objc::runtime::Object;
+        let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+        // NSApplicationActivationPolicyRegular = 0, Accessory = 1
+        let policy: i64 = if hide { 1 } else { 0 };
+        let _: bool = msg_send![app, setActivationPolicy: policy];
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = hide;
 }
 
 /// Draw light or dark as the preference and the system say; true when the look changed.
@@ -605,6 +623,9 @@ impl Workspace {
                     switch("pref-remote", p.remote_images).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.remote_images = !p.remote_images, cx)))).into_any_element(),
                 row(tr("自动检查更新", "Check for updates automatically"), desc(tr("只读取一份版本信息，不发送任何数据；新版本由你决定何时下载安装。", "Reads a version file and sends nothing about you; you decide when to download and install.")),
                     switch("pref-update", p.auto_update).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.auto_update = !p.auto_update, cx)))).into_any_element(),
+                #[cfg(target_os = "macos")]
+                row(tr("从程序坞隐藏", "Hide from Dock"), desc(tr("打开后程序坞里不再显示图标，窗口最小化或关闭后可以从右上角菜单栏图标重新打开。", "When on, the Dock icon is hidden; use the menu bar icon to show the window again.")),
+                    switch("pref-hide-dock", p.hide_dock).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.hide_dock = !p.hide_dock, cx)))).into_any_element(),
             ]))
             .into_any_element()
     }
