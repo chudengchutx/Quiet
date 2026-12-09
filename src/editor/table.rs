@@ -33,6 +33,8 @@ pub struct TableUi {
     /// The pointer is on the toolbar's delete button: what would go turns red.
     pub danger: bool,
     pub geo: Geo,
+    /// Text-column width each table was laid out in, last frame.
+    pub avail: Rc<RefCell<HashMap<BlockId, f32>>>,
     /// Header rows pinned below the page top this frame, by table.
     pub stuck: Stuck,
     /// When a moving drag last scrolled the page (it runs while the pointer
@@ -44,7 +46,9 @@ pub type Stuck = Rc<RefCell<HashMap<BlockId, Bounds<Pixels>>>>;
 
 pub enum Drag {
     /// Dragging the right border of column `col`.
-    Resize { table: BlockId, col: usize, x0: f32, w0: f32, live: f32 },
+    /// `base` is the displayed widths when the drag started; `fit` means the
+    /// table was stretched to the text column, so the neighbour absorbs the change.
+    Resize { table: BlockId, col: usize, x0: f32, w0: f32, live: f32, base: Vec<f32>, fit: bool },
     /// Extending a row / column selection along its bar.
     Bars { table: BlockId, cols: bool },
     /// Moving the selected lines `a..=b`, pressed on line `line`. It starts
@@ -61,6 +65,65 @@ pub struct TableDrop {
     pub off: Pixels,
 }
 
+/// Scale column widths up so they fill `available`. Never shrinks a table
+/// that is already wider than the text column (it scrolls horizontally).
+fn fit_column_widths(widths: &[f32], available: f32) -> Vec<f32> {
+    let sum: f32 = widths.iter().sum();
+    if widths.is_empty() || available <= 0. || sum <= 0. || sum + 0.5 >= available {
+        return widths.to_vec();
+    }
+    let scale = available / sum;
+    let mut out: Vec<f32> = widths
+        .iter()
+        .map(|w| (w * scale).floor().max(Table::MIN_WIDTH))
+        .collect();
+    let mut extra = available - out.iter().sum::<f32>();
+    let mut i = 0usize;
+    let n = out.len();
+    while extra >= 1. && i < n * 4 {
+        out[i % n] += 1.;
+        extra -= 1.;
+        i += 1;
+    }
+    out
+}
+
+fn resize_display(drag: &Drag) -> Vec<f32> {
+    let Drag::Resize { col, w0, live, base, fit, .. } = drag else {
+        return vec![];
+    };
+    let mut out = base.clone();
+    if out.is_empty() {
+        return out;
+    }
+    let col = (*col).min(out.len() - 1);
+    let mut next = (*live).max(Table::MIN_WIDTH);
+    if *fit {
+        let neighbor = if col + 1 < out.len() {
+            Some(col + 1)
+        } else if col > 0 {
+            Some(col - 1)
+        } else {
+            None
+        };
+        if let Some(nb) = neighbor {
+            let delta = next - *w0;
+            let nb_w = base[nb] - delta;
+            if nb_w < Table::MIN_WIDTH {
+                let allowed = base[nb] - Table::MIN_WIDTH;
+                next = (*w0 + allowed).max(Table::MIN_WIDTH);
+                out[nb] = Table::MIN_WIDTH;
+            } else {
+                out[nb] = nb_w;
+            }
+        } else {
+            next = *w0;
+        }
+    }
+    out[col] = next;
+    out
+}
+
 impl Drag {
     pub fn table(&self) -> BlockId {
         match self {
@@ -71,15 +134,16 @@ impl Drag {
 
 impl Editor {
     /// Column widths a table is drawn with (live while one is dragged).
-    pub(super) fn table_widths(&self, id: BlockId, t: &Table) -> Vec<f32> {
-        let mut w = t.col_widths.clone();
-        if let Some(Drag::Resize { table, col, live, .. }) = &self.tables.drag
+    /// When the stored widths are narrower than `available`, they are scaled
+    /// up in proportion so the table fills the text column.
+    pub(super) fn table_widths(&self, id: BlockId, t: &Table, available: f32) -> Vec<f32> {
+        if let Some(drag @ Drag::Resize { table, base, .. }) = &self.tables.drag
             && *table == id
-            && let Some(x) = w.get_mut(*col)
+            && !base.is_empty()
         {
-            *x = *live;
+            return resize_display(drag);
         }
-        w
+        fit_column_widths(&t.col_widths, available)
     }
 
     /// A table drawn with a live width, re-measured every frame it changes.
@@ -301,7 +365,12 @@ impl Editor {
         let Some(d) = self.tables.drag.take() else { return };
         self.tables.scrolled = None;
         match d {
-            Drag::Resize { table, col, live, .. } if self.core.table_set_width(table, col, live) => self.changed(window, cx),
+            Drag::Resize { table, .. } => {
+                let widths = resize_display(&d);
+                if !widths.is_empty() && self.core.table_set_widths(table, &widths) {
+                    self.changed(window, cx);
+                }
+            }
             Drag::Move { started: true, drop, .. } => {
                 self.toolbar_hidden = false;
                 if let Some(d) = drop
@@ -472,11 +541,15 @@ impl Element for Sticky {
 }
 
 impl R<'_> {
-    pub(super) fn table(&self, b: &Block, t: &Table, cx: &mut Context<Editor>) -> AnyElement {
+    pub(super) fn table(&self, b: &Block, t: &Table, outer: Env, cx: &mut Context<Editor>) -> AnyElement {
         let ed = self.ed;
         let id = b.id;
         let env = Env { depth: 0, cell: true, color: None, in_callout: false, root: false, column: false, quote: false, width: 0. };
-        let widths = ed.table_widths(id, t);
+        // Negative margins pull the left row bar outside the text column, so
+        // the cell widths themselves should fill the text column.
+        let available = if outer.width > 0. { outer.width } else { ed.content_width() };
+        ed.tables.avail.borrow_mut().insert(id, available);
+        let widths = ed.table_widths(id, t, available);
         let n = widths.len();
         let nrows = t.rows.len();
         let total: f32 = widths.iter().sum();
@@ -717,10 +790,14 @@ impl R<'_> {
             Some(Drag::Resize { table, col, .. }) if *table == id => Some(*col),
             _ => None,
         };
+        let base_widths = widths.clone();
+        let stored_sum: f32 = t.col_widths.iter().sum();
+        let fit = available > 0. && stored_sum <= available + 0.5;
         for c in 0..n {
             let bx = BAR + x_of(c + 1);
             let group = SharedString::from(format!("tres-{}", key(5, c)));
             let w0 = widths[c];
+            let base = base_widths.clone();
             grid = grid.child(
                 div()
                     .id(("tres", key(5, c)))
@@ -743,7 +820,7 @@ impl R<'_> {
                         MouseButton::Left,
                         cx.listener(move |e, ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
-                            e.tables.drag = Some(Drag::Resize { table: id, col: c, x0: f32::from(ev.position.x), w0, live: w0 });
+                            e.tables.drag = Some(Drag::Resize { table: id, col: c, x0: f32::from(ev.position.x), w0, live: w0, base: base.clone(), fit });
                             cx.notify();
                         }),
                     ),

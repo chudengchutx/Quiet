@@ -505,6 +505,15 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
                 }
                 return;
             }
+            if has_own_class(n, "katex-html") {
+                return;
+            }
+            if t == "math" {
+                if let Some(tex) = math_tex(n) {
+                    para.push(crate::editor::core::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation(tex))), ..Marks::default() });
+                }
+                return;
+            }
             if SKIP.contains(&t.as_str()) || hidden(&st) {
                 return;
             }
@@ -864,11 +873,54 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+fn node_text(n: &Handle, out: &mut String) {
+    match &n.data {
+        NodeData::Text { contents } => out.push_str(&contents.borrow()),
+        _ => {
+            for c in n.children.borrow().iter() {
+                node_text(c, out);
+            }
+        }
+    }
+}
+
+fn find_annotation(n: &Handle) -> Option<String> {
+    if tag(n).as_deref() == Some("annotation") {
+        let enc = attr(n, "encoding").unwrap_or_default().to_ascii_lowercase();
+        if enc.contains("tex") || enc.is_empty() {
+            let mut s = String::new();
+            node_text(n, &mut s);
+            let s = s.trim().to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        }
+    }
+    for c in n.children.borrow().iter() {
+        if let Some(s) = find_annotation(c) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+/// LaTeX source of a MathML `<math>` (KaTeX stores it in `<annotation>`).
+fn math_tex(n: &Handle) -> Option<String> {
+    if let Some(s) = find_annotation(n) {
+        return Some(s);
+    }
+    let mut s = String::new();
+    node_text(n, &mut s);
+    let s = s.trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
 fn width_px(n: &Handle) -> Option<f32> {
     let st = style(n);
     let v = st.iter().find(|(k, _)| k == "width").map(|(_, v)| v.clone()).or_else(|| attr(n, "width"))?;
     let v = v.trim();
-    v.strip_suffix("px").unwrap_or(v).trim().parse::<f32>().ok().filter(|w| *w > 0.)
+    let v = v.strip_suffix('%').or_else(|| v.strip_suffix("px")).unwrap_or(v);
+    v.trim().parse::<f32>().ok().filter(|w| *w > 0.)
 }
 
 /// Column widths from `<col>`s, else the first row's single-column cells.
@@ -1224,7 +1276,7 @@ fn md_blocks(lines: &[&str], off: Off) -> Vec<Block> {
             i += n;
             continue;
         }
-        if let Some(src) = image_line(body).filter(|_| off.file) {
+        if let Some(src) = image_line(body) {
             let mut b = Block::new(
                 BlockKind::Image { src_kind: "src".into(), src: src.to_string(), width: None, height: None, caption: None, crop: None },
                 RichText::default(),
@@ -1374,6 +1426,20 @@ pub fn md_inline(s: &str) -> RichText {
             plain.push_str(delim);
             i += n;
             continue;
+        }
+        // Display / inline TeX: `\[x\]` and `\(x\)`.
+        if c == '\\' && (rest.starts_with("\\[") || rest.starts_with("\\(")) {
+            let close = if rest.starts_with("\\[") { "\\]" } else { "\\)" };
+            let body = &rest[2..];
+            if let Some(end) = body.find(close) {
+                let inner = body[..end].trim();
+                if !inner.is_empty() {
+                    flush(&mut plain, &mut out);
+                    out.push(crate::editor::core::EQUATION, Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation(inner.to_string()))), ..Marks::default() });
+                    i += 2 + end + close.len();
+                    continue;
+                }
+            }
         }
         // Equations: `$$x$$` and `$x$` with whitespace/line boundaries.
         if c == '$' && is_boundary(prev) {
@@ -1686,6 +1752,30 @@ mod tests {
         );
         assert_eq!(x.matches("<callout").count(), 1, "{x}");
         assert!(x.contains("Planning"), "{x}");
+    }
+
+    #[test]
+    fn tex_bracket_becomes_equation() {
+        let blocks = super::markdown_to_blocks(r"\[ a=b \]", super::Off::default());
+        let xml = docxml::serialize(&Document { blocks, ..Default::default() });
+        assert!(xml.contains("<latex>"), "{xml}");
+    }
+
+    #[test]
+    fn markdown_image_line_becomes_image() {
+        let blocks = super::markdown_to_blocks("![图](https://example.com/a.png)", super::Off::default());
+        assert!(
+            matches!(blocks.first().map(|b| &b.kind), Some(crate::model::BlockKind::Image { .. })),
+            "{:?}",
+            blocks.iter().map(|b| &b.kind).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn pipe_table_from_gpt_answer() {
+        let md = "| 评估维度         | 具体测什么              |\n| ------------ | ------------------ |\n| 意图识别         | 能否正确理解用户任务         |\n";
+        let blocks = super::markdown_to_blocks(md, super::Off::default());
+        assert!(matches!(blocks.first().map(|b| &b.kind), Some(crate::model::BlockKind::Table(_))), "{:?}", blocks.iter().map(|b| &b.kind).collect::<Vec<_>>());
     }
 
     #[test]

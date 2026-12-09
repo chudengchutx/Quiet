@@ -295,6 +295,15 @@ impl Core {
         self.caret_in_cell(s.table, s.anchor.0, s.anchor.1);
     }
 
+    /// Commits displayed column widths after a resize.
+    pub fn table_set_widths(&mut self, table: BlockId, widths: &[f32]) -> bool {
+        let widths: Vec<f32> = widths.iter().map(|w| w.max(Table::MIN_WIDTH).round()).collect();
+        if self.table(table).is_none_or(|t| t.col_widths == widths) {
+            return false;
+        }
+        self.edit_table(table, |t| t.col_widths = widths)
+    }
+
     /// Commits a column resize; false when nothing changed.
     pub fn table_set_width(&mut self, table: BlockId, col: usize, w: f32) -> bool {
         let w = w.max(Table::MIN_WIDTH).round();
