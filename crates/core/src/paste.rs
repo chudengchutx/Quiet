@@ -19,12 +19,128 @@ pub fn html_to_blocks(html: &str) -> Vec<Block> {
     out
 }
 
+
+/// True when HTML conversion left only plain text-like blocks (no callout /
+/// grid / image / table / code). A clipboard image of a diagram then wins
+/// over flattened text.
+pub fn is_plain_text_blocks(blocks: &[Block]) -> bool {
+    fn plain(b: &Block) -> bool {
+        match b.kind {
+            BlockKind::Text | BlockKind::Heading { .. } => b.children.iter().all(plain),
+            _ => false,
+        }
+    }
+    !blocks.is_empty() && blocks.iter().all(plain)
+}
+
+/// Whether HTML-derived blocks should be pasted when a clipboard image may
+/// also be available. False → fall through to the image (or plain text).
+pub fn use_html_blocks(blocks: &[Block], has_image: bool) -> bool {
+    if blocks.is_empty() {
+        return false;
+    }
+    if has_image && blocks.iter().all(|b| matches!(b.kind, BlockKind::Image { .. })) {
+        return false;
+    }
+    if has_image && is_plain_text_blocks(blocks) {
+        return false;
+    }
+    true
+}
+
 fn has_class(n: &Handle, class: &str) -> bool {
     has_own_class(n, class) || n.children.borrow().iter().any(|c| has_class(c, class))
 }
 
 fn has_own_class(n: &Handle, class: &str) -> bool {
     attr(n, "class").is_some_and(|c| c.split_whitespace().any(|c| c == class))
+}
+
+
+/// Nearest named swatch for a CSS colour.
+fn near_color(c: (u8, u8, u8, f32), names: &mut dyn Iterator<Item = &str>, f: fn(&str) -> Option<crate::palette::Rgba>) -> Option<ColorName> {
+    names
+        .filter_map(|n| Some((n, f(n)?)))
+        .min_by_key(|(_, p)| {
+            let d = |a: u8, b: u8| (a as i32 - b as i32).pow(2);
+            d(c.0, p.r) + d(c.1, p.g) + d(c.2, p.b)
+        })
+        .map(|(n, _)| ColorName(n.into()))
+}
+
+fn style_val<'a>(st: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    st.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+}
+
+/// First parseable colour in a CSS value (shorthand or single).
+fn color_in(v: &str) -> Option<(u8, u8, u8, f32)> {
+    if let Some(c) = parse_color(v) {
+        return Some(c);
+    }
+    v.split_whitespace().find_map(parse_color)
+}
+
+fn bg_from_style(st: &[(String, String)]) -> Option<(u8, u8, u8, f32)> {
+    for key in ["background-color", "background"] {
+        if let Some(c) = style_val(st, key).and_then(color_in).filter(|c| c.3 > 0.05) {
+            return Some(c);
+        }
+    }
+    None
+}
+
+fn border_from_style(st: &[(String, String)]) -> Option<(u8, u8, u8, f32)> {
+    if style_val(st, "border").is_some_and(|v| v == "none" || v == "0" || v.starts_with("0 ")) {
+        return None;
+    }
+    if let Some(c) = style_val(st, "border-color").and_then(color_in).filter(|c| c.3 > 0.05) {
+        return Some(c);
+    }
+    style_val(st, "border").and_then(color_in).filter(|c| c.3 > 0.05)
+}
+
+fn has_visible_border(st: &[(String, String)]) -> bool {
+    if style_val(st, "border").is_some_and(|v| v == "none" || v == "0" || v.starts_with("0px") || v.starts_with("0 ")) {
+        return false;
+    }
+    border_from_style(st).is_some()
+        || style_val(st, "border-width").is_some_and(|v| !(v == "0" || v == "0px" || v.starts_with("0 ")))
+        || style_val(st, "border").is_some_and(|v| v.contains("solid") || v.contains("dashed") || v.contains("px"))
+}
+
+/// Near-white / pale gray fills are page backgrounds, not cards.
+fn pale_neutral(c: (u8, u8, u8, f32)) -> bool {
+    let max = c.0.max(c.1).max(c.2) as i32;
+    let min = c.0.min(c.1).min(c.2) as i32;
+    max >= 242 && max - min <= 10
+}
+
+/// A generic block with a coloured fill and/or a visible border → 高亮块.
+fn is_styled_card(st: &[(String, String)]) -> bool {
+    let border = has_visible_border(st);
+    let bg = bg_from_style(st);
+    border || bg.is_some_and(|c| !pale_neutral(c))
+}
+
+fn callout_colors(st: &[(String, String)]) -> (Option<ColorName>, Option<ColorName>) {
+    let bg = bg_from_style(st)
+        .filter(|c| !pale_neutral(*c) || has_visible_border(st))
+        .and_then(|c| near_color(c, &mut crate::palette::CALLOUT_BG_COLORS.iter().flatten().copied(), crate::palette::callout_bg));
+    let border = border_from_style(st).and_then(|c| near_color(c, &mut crate::palette::HUES.iter().copied(), crate::palette::callout_border));
+    (bg, border)
+}
+
+fn parent_of(n: &Handle) -> Option<Handle> {
+    let w = n.parent.take()?;
+    let p = w.upgrade();
+    n.parent.set(Some(w));
+    p
+}
+
+fn has_styled_card_descendant(n: &Handle) -> bool {
+    n.children.borrow().iter().any(|c| {
+        matches!(&c.data, NodeData::Element { .. }) && (is_styled_card(&style(c)) || has_styled_card_descendant(c))
+    })
 }
 
 /// A callout: colours snap to the nearest swatch, the emoji id
@@ -54,12 +170,121 @@ fn callout(n: &Handle, ctx: &Ctx) -> Block {
         .and_then(|p| attr(&p, "data-emoji-id"))
         .and_then(|id| crate::emoji::by_id(&id))
         .unwrap_or("💡");
+    callout_from(n, ctx, emoji, bg, border)
+}
+
+fn styled_callout(n: &Handle, ctx: &Ctx, st: &[(String, String)]) -> Block {
+    let (bg, border) = callout_colors(st);
+    // GPT cards have no icon; an empty emoji is hidden when drawn.
+    callout_from(n, ctx, "", bg, border)
+}
+
+fn callout_from(n: &Handle, ctx: &Ctx, emoji: &str, bg: Option<ColorName>, border: Option<ColorName>) -> Block {
     let mut kids = vec![];
     container(n, ctx, &mut kids);
     if kids.is_empty() {
         kids.push(Block::text(""));
     }
     Block::new(BlockKind::Callout { emoji: emoji.into(), bg, border, text_color: None }, RichText::default()).with_children(kids)
+}
+
+/// `display:flex` / `grid` with multiple side-by-side children → 分栏.
+fn is_row_layout(st: &[(String, String)]) -> bool {
+    let disp = style_val(st, "display").unwrap_or("");
+    if disp == "flex" || disp == "inline-flex" {
+        let dir = style_val(st, "flex-direction").unwrap_or("row");
+        return matches!(dir, "row" | "row-reverse");
+    }
+    if disp == "grid" || disp == "inline-grid" {
+        return style_val(st, "grid-template-columns").is_some_and(|tc| tc.split_whitespace().count() >= 2 || tc.contains("repeat"));
+    }
+    false
+}
+
+fn significant_child(c: &Handle) -> bool {
+    match &c.data {
+        NodeData::Text { contents } => !contents.borrow().chars().all(|ch| ch.is_ascii_whitespace() || ch == '\u{a0}'),
+        NodeData::Element { .. } => {
+            let t = tag(c).unwrap_or_default();
+            if hidden(&style(c)) {
+                return false;
+            }
+            t == "svg" || !SKIP.contains(&t.as_str())
+        }
+        _ => false,
+    }
+}
+
+fn element_to_blocks(n: &Handle, ctx: &Ctx) -> Vec<Block> {
+    let mut out = vec![];
+    let mut para = RichText::default();
+    node(n, ctx, &mut out, &mut para);
+    flush(&mut para, ctx, &mut out);
+    out
+}
+
+fn row_grid(n: &Handle, ctx: &Ctx) -> Block {
+    let kids: Vec<_> = n.children.borrow().iter().filter(|c| significant_child(c)).cloned().collect();
+    let n_cols = kids.len().max(1) as f32;
+    let cols = kids
+        .iter()
+        .map(|c| {
+            let mut blocks = element_to_blocks(c, ctx);
+            if blocks.is_empty() {
+                blocks.push(Block::text(""));
+            }
+            Block::new(BlockKind::Column { ratio: 1. / n_cols }, RichText::default()).with_children(blocks)
+        })
+        .collect();
+    Block::new(BlockKind::Grid, RichText::default()).with_children(cols)
+}
+
+fn decorative_svg(n: &Handle) -> bool {
+    let px = |v: &str| {
+        let v = v.trim().trim_end_matches("px");
+        v.parse::<f32>().ok()
+    };
+    let w = attr(n, "width").as_deref().and_then(px);
+    let h = attr(n, "height").as_deref().and_then(px);
+    match (w, h) {
+        (Some(w), Some(h)) => w <= 64. && h <= 64.,
+        (Some(w), None) => w <= 64.,
+        (None, Some(h)) => h <= 64.,
+        (None, None) => true,
+    }
+}
+
+fn is_blockish(c: &Handle) -> bool {
+    match &c.data {
+        NodeData::Element { .. } => {
+            let t = tag(c).unwrap_or_default();
+            if hidden(&style(c)) {
+                return false;
+            }
+            t == "svg" || BLOCK.contains(&t.as_str()) || matches!(t.as_str(), "ul" | "ol" | "table" | "blockquote" | "pre" | "hr")
+        }
+        _ => false,
+    }
+}
+
+/// A small SVG sitting between block siblings (an arrow between cards), not an icon inside a sentence.
+fn svg_between_blocks(n: &Handle) -> bool {
+    let mut cur = n.clone();
+    loop {
+        let Some(p) = parent_of(&cur) else { return false; };
+        let kids: Vec<Handle> = p.children.borrow().iter().filter(|c| is_blockish(c) || matches!(&c.data, NodeData::Text { contents } if !contents.borrow().trim().is_empty())).cloned().collect();
+        // If this wrapper only holds the svg, look one level up.
+        let only_self = kids.len() == 1 && std::rc::Rc::ptr_eq(&kids[0], &cur);
+        if only_self {
+            cur = p;
+            continue;
+        }
+        let Some(i) = kids.iter().position(|c| std::rc::Rc::ptr_eq(c, &cur)) else { return false; };
+        let prev_block = kids[..i].iter().rev().find(|c| is_blockish(c)).is_some();
+        let next_block = kids[i + 1..].iter().find(|c| is_blockish(c)).is_some();
+        let inline_text = kids.iter().any(|c| matches!(&c.data, NodeData::Text { contents } if !contents.borrow().trim().is_empty()));
+        return prev_block && next_block && !inline_text;
+    }
 }
 
 /// Unmarked runs of text blocks are read as inline Markdown.
@@ -270,6 +495,16 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
         NodeData::Element { .. } => {
             let t = tag(n).unwrap_or_default();
             let st = style(n);
+            // Small SVG arrows between cards: keep a centred ↓. Icons inside a sentence stay dropped.
+            if t == "svg" {
+                if !hidden(&st) && decorative_svg(n) && svg_between_blocks(n) {
+                    flush(para, ctx, out);
+                    let mut b = Block::text("↓");
+                    b.align = ctx.align.unwrap_or(Align::Center);
+                    out.push(b);
+                }
+                return;
+            }
             if SKIP.contains(&t.as_str()) || hidden(&st) {
                 return;
             }
@@ -359,6 +594,16 @@ fn node(n: &Handle, ctx: &Ctx, out: &mut Vec<Block>, para: &mut RichText) {
                 _ if has_own_class(n, "callout-block") => {
                     flush(para, ctx, out);
                     out.push(callout(n, &bctx));
+                }
+                // Side-by-side flex/grid children → 分栏.
+                _ if BLOCK.contains(&t.as_str()) && is_row_layout(&st) && n.children.borrow().iter().filter(|c| significant_child(c)).count() >= 2 => {
+                    flush(para, ctx, out);
+                    out.push(row_grid(n, &bctx));
+                }
+                // Coloured / bordered card → 高亮块. A page wrapper around other cards is left alone.
+                _ if BLOCK.contains(&t.as_str()) && is_styled_card(&st) && !has_styled_card_descendant(n) => {
+                    flush(para, ctx, out);
+                    out.push(styled_callout(n, &bctx, &st));
                 }
                 _ if BLOCK.contains(&t.as_str()) => {
                     flush(para, ctx, out);
@@ -1372,5 +1617,81 @@ mod tests {
         let x = xml("<table><tr><th>a</th><th>b</th></tr><tr><td colspan=2>c</td></tr></table>");
         assert!(x.contains("<table"), "{x}");
         assert!(x.contains("colspan=\"2\""), "{x}");
+    }
+
+    #[test]
+    fn plain_html_defers_to_clipboard_image() {
+        let blocks = html_to_blocks(
+            "<div><b>Planning</b></div><div>制定任务计划、拆解执行步骤</div><div><b>通过</b></div><div><b>未通过</b></div>",
+        );
+        assert!(super::is_plain_text_blocks(&blocks), "{:?}", blocks.iter().map(|b| &b.kind).collect::<Vec<_>>());
+        assert!(!super::use_html_blocks(&blocks, true));
+        assert!(super::use_html_blocks(&blocks, false));
+    }
+
+    #[test]
+    fn styled_card_becomes_callout() {
+        let x = xml(
+            "<div style=\"background-color:rgb(225,234,255);border:1px solid rgb(186,206,253);border-radius:12px;padding:12px\">\
+             <b>Planning</b><div>制定任务计划、拆解执行步骤</div></div>",
+        );
+        assert!(x.contains("<callout"), "{x}");
+        assert!(x.contains("background-color=\""), "{x}");
+        assert!(x.contains("Planning"), "{x}");
+        assert!(x.contains("制定任务计划"), "{x}");
+        assert!(x.contains("emoji=\"\""), "{x}");
+    }
+
+    #[test]
+    fn horizontal_cards_become_grid() {
+        let x = xml(
+            "<div style=\"display:flex;gap:12px\">\
+             <div style=\"background-color:rgb(217,245,214);border:1px solid rgb(183,237,177)\"><b>通过</b><div>任务完成</div></div>\
+             <div style=\"background-color:rgb(253,226,226);border:1px solid rgb(251,191,188)\"><b>未通过</b><div>调整计划并继续执行</div></div>\
+             </div>",
+        );
+        assert!(x.contains("<grid>"), "{x}");
+        assert!(x.contains("<column"), "{x}");
+        assert!(x.contains("<callout"), "{x}");
+        assert!(x.contains("通过"), "{x}");
+        assert!(x.contains("未通过"), "{x}");
+    }
+
+    #[test]
+    fn svg_arrow_becomes_down_arrow() {
+        let x = xml(
+            "<div style=\"background-color:#e1eaff;border:1px solid #bacefd\">A</div>\
+             <svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\"><path d=\"M12 4v16M6 14l6 6 6-6\"/></svg>\
+             <div style=\"background-color:#e1eaff;border:1px solid #bacefd\">B</div>",
+        );
+        assert!(x.contains(">↓</"), "{x}");
+        assert!(x.contains("align=\"center\""), "{x}");
+        assert!(x.contains("<callout"), "{x}");
+    }
+
+    #[test]
+    fn inline_svg_icon_is_not_an_arrow() {
+        let x = xml("<p>保存 <svg width=\"16\" height=\"16\"><path d=\"M0 0\"/></svg> 完成</p>");
+        assert!(!x.contains("↓"), "{x}");
+        assert!(x.contains("保存"), "{x}");
+        assert!(x.contains("完成"), "{x}");
+    }
+
+    #[test]
+    fn page_wrapper_does_not_become_outer_callout() {
+        let x = xml(
+            "<div style=\"background-color:#f6f7f4\">\
+             <div style=\"background-color:#e1eaff;border:1px solid #bacefd\">Planning</div>\
+             </div>",
+        );
+        assert_eq!(x.matches("<callout").count(), 1, "{x}");
+        assert!(x.contains("Planning"), "{x}");
+    }
+
+    #[test]
+    fn white_box_without_border_is_not_a_callout() {
+        let x = xml("<div style=\"background-color:#ffffff\"><p>白底</p></div>");
+        assert!(!x.contains("<callout"), "{x}");
+        assert!(x.contains("白底"), "{x}");
     }
 }

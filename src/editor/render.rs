@@ -432,7 +432,7 @@ impl R<'_> {
                     .when(menu_on, |d| {
                         d.child(outer_ring(Theme::code_hover_ring()))
                     })
-                    .child(
+                    .when(!emoji.is_empty(), |d| d.child(
                         div()
                             .id(("callout-emoji", id.0))
                             .flex_none()
@@ -455,8 +455,8 @@ impl R<'_> {
                                     e.toggle_emoji_picker(super::emoji_picker::EmojiTarget::Callout(id), window, cx);
                                 }),
                             ),
-                    )
-                    .child(div().flex_1().min_w_0().ml(px(10.)).child(self.blocks(&b.children, Env { color: tc, in_callout: true, width: env.width - 64., ..env }, cx)))
+                    ))
+                    .child(div().flex_1().min_w_0().ml(px(if emoji.is_empty() { 0. } else { 10. })).child(self.blocks(&b.children, Env { color: tc, in_callout: true, width: env.width - 64., ..env }, cx)))
                     .into_any_element()
             }
             // The default separator ('light'): a dotted rule, 1.5pt dots
@@ -1865,7 +1865,7 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
                     .when(menu_on, |d| {
                         d.child(outer_ring(Theme::code_hover_ring()))
                     })
-                    .child(
+                    .when(!emoji.is_empty(), |d| d.child(
                         div()
                             .id(("callout-emoji", id.0))
                             .flex_none()
@@ -1888,8 +1888,8 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
                                     e.toggle_emoji_picker(super::emoji_picker::EmojiTarget::Callout(id), window, cx);
                                 }),
                             ),
-                    )
-                    .child(div().flex_1().min_w_0().ml(px(8.)).child(self.blocks(&b.children, Env { color: tc, in_callout: true, width: env.width - 66., ..env }, cx)))
+                    ))
+                    .child(div().flex_1().min_w_0().ml(px(if emoji.is_empty() { 0. } else { 8. })).child(self.blocks(&b.children, Env { color: tc, in_callout: true, width: env.width - 66., ..env }, cx)))
                     .into_any_element()
             }
             BlockKind::Divider => div()

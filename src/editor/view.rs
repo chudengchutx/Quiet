@@ -1878,7 +1878,7 @@ impl Editor {
             }
         } else if let Some(d) = internal {
             self.core.paste_blocks(d.blocks);
-        } else if let Some(b) = html.filter(|b| !b.is_empty() && !restates(b) && !(image.is_some() && b.iter().all(|b| matches!(b.kind, BlockKind::Image { .. })))) {
+        } else if let Some(b) = html.filter(|b| !restates(b) && crate::paste::use_html_blocks(b, image.is_some())) {
             self.core.paste_blocks(b);
         } else if let Some(img) = image {
             // Prefer a real clipboard image over a path string Windows often
