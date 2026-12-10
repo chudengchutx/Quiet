@@ -139,6 +139,11 @@ pub struct Editor {
     pub probes: RefCell<Vec<(super::overlays::Probe, Option<Bounds<Pixels>>)>>,
     pub marked: Option<(BlockId, Range<usize>)>,
     pub dragging: bool,
+    /// Pointer of the current text-selection drag (window coords), for
+    /// `selection_autoscroll`; None when no text drag is going on.
+    pub(super) sel_drag_at: Option<Point<Pixels>>,
+    /// When the selection drag last scrolled the page.
+    pub(super) sel_drag_scrolled: Option<std::time::Instant>,
     /// A press in the gap between blocks, for `gap_release`.
     pub gap_press: Option<Point<Pixels>>,
     pub hover: Option<BlockId>,
@@ -376,6 +381,8 @@ impl Editor {
             probes: RefCell::new(vec![]),
             marked: None,
             dragging: false,
+            sel_drag_at: None,
+            sel_drag_scrolled: None,
             gap_press: None,
             hover: None,
             hover_clipped: false,
@@ -2264,6 +2271,9 @@ impl Editor {
     }
 
     pub fn drag_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.dragging {
+            self.sel_drag_at = Some(p);
+        }
         if self.cell_drag_to(p, cx) {
             return;
         }
@@ -2273,6 +2283,49 @@ impl Editor {
             self.core.sel.head = pos;
             cx.notify();
         }
+    }
+
+    /// While a text selection is dragged with the pointer within 24px of the
+    /// page's top or bottom edge (or beyond it), the page scrolls, faster the
+    /// further out the pointer is (600px/s at the edge, up to 2400px/s). The
+    /// selection head is recomputed every frame from the last pointer
+    /// position against the new layout, so it follows the page even while
+    /// the pointer stands still. Runs before this frame's layout, on last
+    /// frame's.
+    pub(super) fn selection_autoscroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        const EDGE: f32 = 24.;
+        const BASE: f32 = 600.;
+        const MAX: f32 = 2400.;
+        if !self.dragging {
+            self.sel_drag_at = None;
+            self.sel_drag_scrolled = None;
+            return;
+        }
+        let Some(p) = self.sel_drag_at else { return };
+        let v = self.list.viewport_bounds();
+        let (dir, over) = if p.y < v.top() + px(EDGE) {
+            (-1., f32::from(v.top() + px(EDGE) - p.y))
+        } else if p.y > v.bottom() - px(EDGE) {
+            (1., f32::from(p.y - (v.bottom() - px(EDGE))))
+        } else {
+            (0., 0.)
+        };
+        if dir == 0. {
+            self.sel_drag_scrolled = None;
+            return;
+        }
+        let now = std::time::Instant::now();
+        let dt = self.sel_drag_scrolled.map_or(0., |t| (now - t).as_secs_f32().min(0.05));
+        self.sel_drag_scrolled = Some(now);
+        let speed = (BASE + over * 12.).min(MAX);
+        self.list.scroll_by(px(dir * speed * dt));
+        // Past the edge, aim at the edge line so the head lands on the text
+        // at the top / bottom of the viewport rather than on overdraw.
+        let y = if dir < 0. { p.y.max(v.top() + px(1.)) } else { p.y.min(v.bottom() - px(1.)) };
+        self.drag_to(point(p.x, y), cx);
+        // `drag_to` records the point; keep the real pointer for the speed.
+        self.sel_drag_at = Some(p);
+        window.request_animation_frame();
     }
 
     /// Mouse-up (or a move without the button) ends a text drag. Events can
@@ -2286,6 +2339,8 @@ impl Editor {
             }
             self.link_ui.click = None;
             self.dragging = false;
+            self.sel_drag_at = None;
+            self.sel_drag_scrolled = None;
             cx.notify();
         }
     }
