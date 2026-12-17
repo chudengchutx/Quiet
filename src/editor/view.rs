@@ -232,6 +232,8 @@ pub struct Editor {
     pub(super) file: super::file::FileUi,
     /// Folded code blocks (view state only).
     pub(super) code_folded: std::collections::HashSet<BlockId>,
+    /// Mermaid blocks explicitly switched to source code view.
+    pub(super) mermaid_code: std::collections::HashSet<BlockId>,
     /// Numbers of auto-numbered headings, refreshed each frame.
     pub(super) heading_orders: rustc_hash::FxHashMap<BlockId, String>,
     /// (rows, cols) under the pointer in the "+" panel's table / column size picker.
@@ -440,6 +442,7 @@ impl Editor {
             img: super::image::ImageUi::new(cx),
             file: super::file::FileUi::new(),
             code_folded: Default::default(),
+            mermaid_code: Default::default(),
             heading_orders: Default::default(),
             size_pick: (0, 0),
             modified,
@@ -510,6 +513,7 @@ impl Editor {
 
     pub fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.core.reveal_caret();
+        let dirty = self.core.dirty;
         if self.core.dirty {
             self.core.dirty = false;
             self.hide_link_card(cx);
@@ -519,7 +523,14 @@ impl Editor {
         }
         // A folded code block opens once the caret is inside it.
         if !self.core.in_block_mode() {
-            self.code_folded.remove(&self.core.sel.head.block);
+            let head = self.core.sel.head.block;
+            self.code_folded.remove(&head);
+            if dirty && self.core.is_code(head) {
+                self.mermaid_code.insert(head);
+            }
+            self.mermaid_code.retain(|&id| id == head);
+        } else {
+            self.mermaid_code.clear();
         }
         self.sync_slash();
         self.sync_mention();
@@ -1917,6 +1928,9 @@ impl Editor {
         }
         self.slash = None;
         self.changed(window, cx);
+        if rich_target {
+            self.mermaid_code.clear();
+        }
     }
 
     fn on_undo(&mut self, _: &k::Undo, window: &mut Window, cx: &mut Context<Self>) {

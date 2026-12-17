@@ -168,12 +168,19 @@ impl Writer<'_> {
                 out.push_str("</div></div>");
             }
             BlockKind::Code { lang, caption, .. } => {
-                out.push_str("<pre>");
-                if lang != "Plain Text" {
-                    let _ = write!(out, "<div class=\"lang\">{}</div>", esc(lang));
+                if let Some(diag) = fdl_core::mermaid::parse_code(lang, &b.text.text) {
+                    let scene = fdl_core::mermaid::layout_estimated(&diag);
+                    out.push_str("<div class=\"mermaid\" style=\"background:#fbfbfb;border:1px solid #eaebeb;border-radius:6px;padding:14px 16px;margin:12px 0;text-align:center\">");
+                    out.push_str(&fdl_core::mermaid::to_svg(&scene));
+                    out.push_str("</div>");
+                } else {
+                    out.push_str("<pre>");
+                    if lang != "Plain Text" {
+                        let _ = write!(out, "<div class=\"lang\">{}</div>", esc(lang));
+                    }
+                    out.push_str(&code(lang, &b.text.text));
+                    out.push_str("</pre>");
                 }
-                out.push_str(&code(lang, &b.text.text));
-                out.push_str("</pre>");
                 if let Some(c) = caption.as_ref().filter(|c| !c.is_empty()) {
                     let _ = write!(out, "<div class=\"cap\">{}</div>", esc(c));
                 }

@@ -8,6 +8,7 @@ pub mod emoji;
 pub mod feishu;
 pub mod lang;
 pub mod markdown;
+pub mod mermaid;
 pub mod model;
 pub mod palette;
 pub mod paste;

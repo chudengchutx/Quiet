@@ -222,6 +222,17 @@ fn syntax(lang: &str) -> Option<Syntax> {
             defs: &["function"],
             ..Default::default()
         },
+        "Mermaid" => Syntax {
+            line_comments: &["%%"],
+            quotes: "\"",
+            keywords: &[
+                "flowchart", "graph", "sequenceDiagram", "stateDiagram", "classDiagram", "erDiagram", "pie", "mindmap", "timeline",
+                "subgraph", "end", "direction", "participant", "actor", "Note", "loop", "alt", "else", "opt", "par", "state",
+                "class", "style", "classDef", "linkStyle", "title", "section", "showData", "as", "over", "left", "right", "of",
+            ],
+            literals: &["TD", "TB", "BT", "LR", "RL"],
+            ..Default::default()
+        },
         "YAML" | "TOML" | "Properties" => Syntax { line_comments: &["#"], quotes: "\"'", literals: &["true", "false", "null", "yes", "no", "~"], ..Default::default() },
         "R" | "Julia" | "MATLAB" | "Haskell" | "Erlang" | "Elixir" | "Lisp" | "Scheme" | "Fortran" | "SAS" | "VBScript"
         | "Visual Basic" | "Delphi" | "Ada" | "COBOL" | "Prolog" | "VHDL" | "Verilog" | "GraphQL" | "ABAP" => Syntax {

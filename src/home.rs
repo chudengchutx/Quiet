@@ -176,6 +176,16 @@ fn thumb_block_in(b: &crate::model::Block, depth: usize, inherited: Hsla, quote:
                 .child(div().flex().gap(px(bs::ICON_GAP * s)).child(div().size(px(bs::ICON * s)).mt(px((first_line - bs::ICON) / 2. * s)).text_size(px(20. * s)).line_height(px(22. * s)).flex_none().child(emoji.clone())).child(body)).into_any_element();
         }
         BlockKind::Code { lang, caption, wrap } => {
+            if let Some(src) = fdl_core::mermaid::extract(lang, &b.text.text).filter(|src| fdl_core::mermaid::parse(src).is_some()) {
+                return node
+                    .rounded(px(bs::RADIUS * s))
+                    .border(px(s))
+                    .border_color(Theme::line_border())
+                    .bg(bs::code_surface())
+                    .p(px(10. * s))
+                    .child(crate::editor::mermaid::diagram(src, 220.))
+                    .into_any_element();
+            }
             node = node.rounded(px(bs::RADIUS * s)).border(px(s)).border_color(Theme::line_border()).bg(bs::code_surface()).font_family(theme::MONO_FONT)
                 .child(div().h(px(bs::CODE_HEADER * s)).pl(px(28. * s)).pr(px(8. * s)).rounded_t(px((bs::RADIUS - 1.) * s)).bg(bs::code_header()).flex().items_center().font_family(theme::UI_FONT).text_size(px(13. * s)).text_color(Theme::text_caption()).child(caption.clone().unwrap_or_else(|| crate::settings::text("代码块").into())));
             let spans = crate::highlight::spans(lang, &b.text.text);

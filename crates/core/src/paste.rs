@@ -797,7 +797,13 @@ fn code(pre: &Handle) -> Block {
     raw_text(pre, &mut text);
     let text = text.replace("\r\n", "\n");
     let text = text.strip_suffix('\n').unwrap_or(&text).to_string();
-    let lang = code_lang(pre).map_or(crate::lang::from_token(""), |l| crate::lang::resolve(&l).to_string());
+    let mut lang = code_lang(pre).map_or(crate::lang::from_token(""), |l| crate::lang::resolve(&l).to_string());
+    let text = if let Some(inner) = crate::mermaid::strip_fence(&text) {
+        lang = "Mermaid".into();
+        inner.to_string()
+    } else {
+        text
+    };
     Block::new(BlockKind::Code { lang, caption: None, wrap: false }, RichText::plain(text))
 }
 
@@ -1196,8 +1202,15 @@ fn md_blocks(lines: &[&str], off: Off) -> Vec<Block> {
                 code.push(dedent(lines[j], ind));
                 j += 1;
             }
-            let lang = crate::lang::resolve(info.split_whitespace().next().unwrap_or("")).to_string();
-            out.push(Block::new(BlockKind::Code { lang, caption: None, wrap: false }, RichText::plain(code.join("\n"))));
+            let mut lang = crate::lang::resolve(info.split_whitespace().next().unwrap_or("")).to_string();
+            let joined = code.join("\n");
+            let body = if let Some(inner) = crate::mermaid::strip_fence(&joined) {
+                lang = "Mermaid".into();
+                inner.to_string()
+            } else {
+                joined
+            };
+            out.push(Block::new(BlockKind::Code { lang, caption: None, wrap: false }, RichText::plain(body)));
             i = j + 1;
             last_list = false;
             continue;
@@ -1783,5 +1796,13 @@ mod tests {
         let x = xml("<div style=\"background-color:#ffffff\"><p>白底</p></div>");
         assert!(!x.contains("<callout"), "{x}");
         assert!(x.contains("白底"), "{x}");
+    }
+
+    #[test]
+    fn nested_mermaid_fence_in_pre_unwraps_to_mermaid_lang() {
+        let x = xml("<pre><code>```mermaid\nflowchart TD\n    A[\"目标\"] --&gt; B[\"调研\"]\n```</code></pre>");
+        assert!(x.contains("lang=\"mermaid\""), "{x}");
+        assert!(x.contains("flowchart TD"), "{x}");
+        assert!(!x.contains("```"), "{x}");
     }
 }

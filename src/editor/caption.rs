@@ -15,7 +15,13 @@ pub const CODE_CAPTION: &str = "代码块";
 /// The text a caption field shows for a block, if the block has one.
 fn caption_text(b: &Block) -> Option<String> {
     match &b.kind {
-        BlockKind::Code { caption, .. } => Some(caption.clone().unwrap_or_else(|| crate::settings::text(CODE_CAPTION).into())),
+        BlockKind::Code { lang, caption, .. } => Some(caption.clone().unwrap_or_else(|| {
+            if fdl_core::mermaid::is_candidate(lang, &b.text.text) {
+                "Mermaid".into()
+            } else {
+                crate::settings::text(CODE_CAPTION).into()
+            }
+        })),
         BlockKind::Image { caption, .. } => Some(caption.clone().unwrap_or_default()),
         _ => None,
     }

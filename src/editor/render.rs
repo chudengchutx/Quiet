@@ -171,7 +171,12 @@ fn hash_block(b: &Block, orders: &rustc_hash::FxHashMap<BlockId, String>, h: &mu
     b.folded.hash(h);
     match &b.kind {
         BlockKind::Heading { level, .. } => (level, orders.get(&b.id)).hash(h),
-        BlockKind::Code { wrap, .. } => wrap.hash(h),
+        BlockKind::Code { lang, wrap, .. } => {
+            (lang, wrap).hash(h);
+            if fdl_core::mermaid::is_candidate(lang, &b.text.text) {
+                b.text.text.hash(h);
+            }
+        }
         BlockKind::Image { src, width, height, caption, crop, .. } => {
             (src, width.map(f32::to_bits), height.map(f32::to_bits), caption.as_ref().map(String::len), crop.map(|c| c.map(f32::to_bits))).hash(h)
         }
@@ -389,7 +394,7 @@ impl R<'_> {
         let content: AnyElement = match &b.kind {
             BlockKind::Text | BlockKind::Heading { .. } => self.text_block(b, env, cx),
             BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } => self.list_item(b, siblings, idx, env, cx),
-            BlockKind::Code { lang, wrap, .. } => self.code_block(b, lang, *wrap, cx),
+            BlockKind::Code { lang, wrap, .. } => self.code_block(b, lang, *wrap, env.width, cx),
             // The focus decoration: a 4pt bar at the column edge, the text
             // 12pt after it and unchanged.
             BlockKind::Quote => {
@@ -827,8 +832,8 @@ impl R<'_> {
             .into_any_element()
     }
 
-    fn code_block(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<Editor>) -> AnyElement {
-        if crate::settings::feishu() { return self.code_block_feishu(b, lang, wrap, cx); }
+    fn code_block(&self, b: &Block, lang: &str, wrap: bool, width: f32, cx: &mut Context<Editor>) -> AnyElement {
+        if crate::settings::feishu() { return self.code_block_feishu(b, lang, wrap, width, cx); }
 
         let id = b.id;
         let g = SharedString::from(format!("code-{}", id.0));
@@ -863,15 +868,22 @@ impl R<'_> {
             v
         };
         let text = b.text.text.clone();
+        let mermaid_src: Option<String> = fdl_core::mermaid::extract(lang, &b.text.text)
+            .filter(|s| fdl_core::mermaid::parse(s).is_some())
+            .map(str::to_string);
         let mut el = self.text_el(id, &b.text, spec, Align::Left, None);
-        if lang != "Plain Text" {
-            let lang = lang.to_string();
+        let hl_lang = if mermaid_src.is_some() { "Mermaid" } else { lang };
+        if hl_lang != "Plain Text" {
+            let lang = hl_lang.to_string();
             el.highlight = Some(Box::new(move |t| crate::highlight::spans(&lang, t)));
         }
         // Header: fold triangle, caption at x 29, then the toolbar (22 tall,
         // right-aligned), revealed on hover / while editing.
         let editing = self.focused && self.ed.core.sel.head.block == id;
         let folded = self.ed.code_folded.contains(&id);
+        let show_code = mermaid_src.is_none() || (!self.ed.read_only && self.ed.mermaid_code.contains(&id));
+        let has_custom_caption = matches!(&b.kind, BlockKind::Code { caption: Some(c), .. } if !c.is_empty());
+        let header_visible = (editing && show_code) || folded;
         // Handle hovered / its menu open (`.hovered`): light blue ring
         // over a clear body so the block tint shows; block-selected: blue
         // border on the gray body.
@@ -898,6 +910,7 @@ impl R<'_> {
         };
         // 1px divider centred in the 17px gap after a toolbar item.
         let sep = |right: f32| div().absolute().top(px(3.)).right(px(right)).w(px(1.)).h(px(16.)).bg(Theme::line_divider());
+        let lang_display = if mermaid_src.is_some() && lang == "Plain Text" { "Mermaid" } else { lang };
         let lang_btn = if folded {
             // Folded: the language is a plain label.
             div()
@@ -908,7 +921,7 @@ impl R<'_> {
                 .items_center()
                 .text_size(px(14.))
                 .text_color(Theme::text_caption())
-                .child(SharedString::from(lang.to_string()))
+                .child(SharedString::from(lang_display.to_string()))
                 .child(sep(-8.))
                 .into_any_element()
         } else {
@@ -916,7 +929,7 @@ impl R<'_> {
                 .px(px(0.))
                 .gap(px(0.))
                 .text_color(Theme::text())
-                .child(div().px(px(4.)).child(SharedString::from(lang.to_string())))
+                .child(div().px(px(4.)).child(SharedString::from(lang_display.to_string())))
                 .child(icon("caret-down", 14., Theme::text_placeholder()))
                 .child(sep(-8.))
                 .on_mouse_down(
@@ -937,6 +950,7 @@ impl R<'_> {
                 .mr(px(16.))
                 .h(px(28.))
                 .flex()
+                .when(!show_code && !folded && !has_custom_caption, |d| d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.)))
                 .child(f)
                 // The field takes the click; keep the page from moving the caret.
                 .on_mouse_down(
@@ -1003,7 +1017,7 @@ impl R<'_> {
             .when(menu_on, |d| {
                 d.child(outer_ring(Theme::code_hover_ring()))
             })
-            .when(!folded && !menu_on && gutter_w > 0., |d| {
+            .when(!folded && show_code && mermaid_src.is_none() && !menu_on && gutter_w > 0., |d| {
                 d.child(
                     div()
                         .absolute()
@@ -1038,9 +1052,35 @@ impl R<'_> {
                             .flex_none()
                             .items_center()
                             .gap(px(17.))
-                            .when(!editing, |d| d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.)))
+                            .when(!header_visible, |d| d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.)))
+                            .when(!folded && mermaid_src.is_some() && !self.ed.read_only, |d| {
+                                d.child(
+                                    header_btn("code-mermaid")
+                                        .child(icon(if show_code { "eye-open" } else { "code" }, 14., Theme::text_caption()))
+                                        .child(if show_code { crate::settings::tr("仅图表", "Diagram") } else { crate::settings::tr("代码", "Code") })
+                                        .child(sep(-8.))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |e, _, window, cx| {
+                                                cx.stop_propagation();
+                                                if show_code {
+                                                    e.mermaid_code.remove(&id);
+                                                    if e.core.sel.head.block == id || e.core.sel.anchor.block == id {
+                                                        e.core.select_block(id);
+                                                    }
+                                                } else {
+                                                    e.mermaid_code.insert(id);
+                                                    e.core.clear_block_sel();
+                                                    e.core.caret_to_end_of(id);
+                                                    window.focus(&e.focus);
+                                                }
+                                                cx.notify();
+                                            }),
+                                        ),
+                                )
+                            })
                             .child(lang_btn)
-                            .when(!folded, |d| {
+                            .when(!folded && show_code, |d| {
                                 d.child(
                                     header_btn("code-wrap")
                                         .child(icon("wrap-text", 14., Theme::text_caption()))
@@ -1077,7 +1117,7 @@ impl R<'_> {
             )
             .child(fold_btn)
             .when(folded, |d| d.child(div().h(px(36.))))
-            .when(!folded, |d| {
+            .when(!folded && show_code, |d| {
                 d.child(
                     div()
                         .pt(px(36.))
@@ -1109,6 +1149,37 @@ impl R<'_> {
                         .child(div().flex_1().min_w_0().overflow_hidden().child(el)),
                 )
             })
+            .when(!folded, |d| match mermaid_src {
+                Some(src) => d.child(
+                    div()
+                        .id(("mermaid-view", id.0))
+                        .when(show_code, |d| d.border_t_1().border_color(Theme::line_divider()).pt(px(12.)))
+                        .when(!show_code, |d| d.pt(px(if has_custom_caption { 34. } else { 14. })))
+                        .pb(px(14.))
+                        .px(px(16.))
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                e.menu = None;
+                                if ev.click_count >= 2 && !e.read_only {
+                                    e.mermaid_code.insert(id);
+                                    e.core.clear_block_sel();
+                                    e.core.caret_to_end_of(id);
+                                    window.focus(&e.focus);
+                                } else {
+                                    e.mermaid_code.remove(&id);
+                                    e.core.select_block(id);
+                                    window.focus(&e.focus);
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .child(super::mermaid::diagram(src, (width - 32.).max(200.))),
+                ),
+                None => d,
+            })
             .into_any_element()
     }
 }
@@ -1137,8 +1208,13 @@ impl Editor {
         let links = self.links_key();
         // Rows whose look depends on editor state, not the document.
         let mut nonces = self.grid_overrides();
-        // A folded code block is a 40px row.
+        // A folded code block is a 40px row; Mermaid blocks switch height when editing/toggling code.
         nonces.extend(self.code_folded.iter().map(|&id| (id, id.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)));
+        nonces.extend(self.mermaid_code.iter().map(|&id| (id, id.0.wrapping_mul(0x517c_c1b7_2722_0a95) | 2)));
+        if focused && !self.read_only && self.core.is_code(self.core.sel.head.block) {
+            let id = self.core.sel.head.block;
+            nonces.push((id, id.0.wrapping_mul(0x2545_f491_4f6c_dd1d) | 4));
+        }
         nonces.extend(self.image_nonces(focused).into_iter().chain(self.button_nonce()));
         // Walking a long document costs ~1.5ms (1M chars): skip it when
         // nothing the rows depend on changed, as on every scrolling frame.
@@ -1832,7 +1908,7 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
         let content: AnyElement = match &b.kind {
             BlockKind::Text | BlockKind::Heading { .. } => self.text_block(b, env, cx),
             BlockKind::Bullet | BlockKind::Ordered { .. } | BlockKind::Todo { .. } => self.list_item(b, siblings, idx, env, cx),
-            BlockKind::Code { lang, wrap, .. } => self.code_block(b, lang, *wrap, cx),
+            BlockKind::Code { lang, wrap, .. } => self.code_block(b, lang, *wrap, env.width, cx),
             BlockKind::Quote => div()
                 .relative()
                 .pl(px(14.))
@@ -2140,7 +2216,7 @@ fn list_item_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env: Env, 
 }
 
 impl R<'_> {
-fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<Editor>) -> AnyElement {
+fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, width: f32, cx: &mut Context<Editor>) -> AnyElement {
         use crate::feishu_theme::{self as theme, Theme};
 
         let id = b.id;
@@ -2172,15 +2248,22 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
             v
         };
         let text = b.text.text.clone();
+        let mermaid_src: Option<String> = fdl_core::mermaid::extract(lang, &b.text.text)
+            .filter(|s| fdl_core::mermaid::parse(s).is_some())
+            .map(str::to_string);
         let mut el = self.text_el(id, &b.text, spec, Align::Left, None);
-        if lang != "Plain Text" {
-            let lang = lang.to_string();
+        let hl_lang = if mermaid_src.is_some() { "Mermaid" } else { lang };
+        if hl_lang != "Plain Text" {
+            let lang = hl_lang.to_string();
             el.highlight = Some(Box::new(move |t| crate::highlight::spans(&lang, t)));
         }
         // Header: fold triangle, caption at x 29, then the toolbar (22 tall,
         // right-aligned), revealed on hover / while editing.
         let editing = self.focused && self.ed.core.sel.head.block == id;
         let folded = self.ed.code_folded.contains(&id);
+        let show_code = mermaid_src.is_none() || (!self.ed.read_only && self.ed.mermaid_code.contains(&id));
+        let has_custom_caption = matches!(&b.kind, BlockKind::Code { caption: Some(c), .. } if !c.is_empty());
+        let header_visible = (editing && show_code) || folded;
         // Handle hovered / its menu open (`.hovered`): light blue ring
         // over a clear body so the block tint shows; block-selected: blue
         // border on the gray body.
@@ -2206,6 +2289,7 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
         };
         // 1px divider centred in the 17px gap after a toolbar item.
         let sep = |right: f32| div().absolute().top(px(3.)).right(px(right)).w(px(1.)).h(px(16.)).bg(Theme::line_divider());
+        let lang_display = if mermaid_src.is_some() && lang == "Plain Text" { "Mermaid" } else { lang };
         let lang_btn = if folded {
             // Folded: the language is a plain label.
             div()
@@ -2216,7 +2300,7 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
                 .items_center()
                 .text_size(px(14.))
                 .text_color(Theme::text_caption())
-                .child(SharedString::from(lang.to_string()))
+                .child(SharedString::from(lang_display.to_string()))
                 .child(sep(-8.))
                 .into_any_element()
         } else {
@@ -2224,7 +2308,7 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
                 .px(px(0.))
                 .gap(px(0.))
                 .text_color(Theme::text())
-                .child(div().px(px(4.)).child(SharedString::from(lang.to_string())))
+                .child(div().px(px(4.)).child(SharedString::from(lang_display.to_string())))
                 .child(icon("caret-down", 14., Theme::text_placeholder()))
                 .child(sep(-8.))
                 .on_mouse_down(
@@ -2245,6 +2329,7 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
                 .mr(px(16.))
                 .h(px(30.))
                 .flex()
+                .when(!show_code && !folded && !has_custom_caption, |d| d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.)))
                 .child(f)
                 // The field takes the click; keep the page from moving the caret.
                 .on_mouse_down(
@@ -2331,9 +2416,35 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
                             .flex_none()
                             .items_center()
                             .gap(px(17.))
-                            .when(!editing, |d| d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.)))
+                            .when(!header_visible, |d| d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.)))
+                            .when(!folded && mermaid_src.is_some() && !self.ed.read_only, |d| {
+                                d.child(
+                                    header_btn("code-mermaid")
+                                        .child(icon(if show_code { "eye-open" } else { "code" }, 16., Theme::text_caption()))
+                                        .child(if show_code { crate::settings::tr("仅图表", "Diagram") } else { crate::settings::tr("代码", "Code") })
+                                        .child(sep(-9.))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |e, _, window, cx| {
+                                                cx.stop_propagation();
+                                                if show_code {
+                                                    e.mermaid_code.remove(&id);
+                                                    if e.core.sel.head.block == id || e.core.sel.anchor.block == id {
+                                                        e.core.select_block(id);
+                                                    }
+                                                } else {
+                                                    e.mermaid_code.insert(id);
+                                                    e.core.clear_block_sel();
+                                                    e.core.caret_to_end_of(id);
+                                                    window.focus(&e.focus);
+                                                }
+                                                cx.notify();
+                                            }),
+                                        ),
+                                )
+                            })
                             .child(lang_btn)
-                            .when(!folded, |d| {
+                            .when(!folded && show_code, |d| {
                                 d.child(
                                     header_btn("code-wrap")
                                         .child(icon("wrap-text", 16., Theme::text_caption()))
@@ -2370,7 +2481,7 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
             )
             .child(fold_btn)
             .when(folded, |d| d.child(div().h(px(38.))))
-            .when(!folded, |d| {
+            .when(!folded && show_code, |d| {
                 d.child(
                     div()
                         .pt(px(40.))
@@ -2399,6 +2510,37 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, cx: &mut Context<
                         )
                         .child(div().flex_1().min_w_0().overflow_hidden().child(el)),
                 )
+            })
+            .when(!folded, |d| match mermaid_src {
+                Some(src) => d.child(
+                    div()
+                        .id(("mermaid-view", id.0))
+                        .when(show_code, |d| d.border_t_1().border_color(Theme::line_divider()).pt(px(14.)))
+                        .when(!show_code, |d| d.pt(px(if has_custom_caption { 36. } else { 16. })))
+                        .pb(px(18.))
+                        .px(px(20.))
+                        .cursor_pointer()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                e.menu = None;
+                                if ev.click_count >= 2 && !e.read_only {
+                                    e.mermaid_code.insert(id);
+                                    e.core.clear_block_sel();
+                                    e.core.caret_to_end_of(id);
+                                    window.focus(&e.focus);
+                                } else {
+                                    e.mermaid_code.remove(&id);
+                                    e.core.select_block(id);
+                                    window.focus(&e.focus);
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .child(super::mermaid::diagram(src, (width - 40.).max(200.))),
+                ),
+                None => d,
             })
             .into_any_element()
     }
