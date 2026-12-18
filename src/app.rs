@@ -25,20 +25,20 @@ pub fn set_menus(cx: &mut App) {
     use crate::settings::tr;
     cx.set_menus(vec![
         Menu {
-            name: "quiet.md".into(),
+            name: tr("书黎", "Shuli").into(),
             items: vec![
-                MenuItem::action(tr("关于 quiet.md", "About quiet.md"), OpenAbout),
+                MenuItem::action(tr("关于书黎", "About Shuli"), OpenAbout),
                 MenuItem::action(tr("检查更新…", "Check for Updates…"), CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action(tr("设置…", "Settings…"), OpenSettings),
                 MenuItem::separator(),
                 MenuItem::os_submenu(tr("服务", "Services"), SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action(tr("隐藏 quiet.md", "Hide quiet.md"), HideApp),
+                MenuItem::action(tr("隐藏书黎", "Hide Shuli"), HideApp),
                 MenuItem::action(tr("隐藏其他", "Hide Others"), HideOthers),
                 MenuItem::action(tr("全部显示", "Show All"), ShowAll),
                 MenuItem::separator(),
-                MenuItem::action(tr("退出 quiet.md", "Quit quiet.md"), Quit),
+                MenuItem::action(tr("退出书黎", "Quit Shuli"), Quit),
             ],
         },
         Menu {

@@ -73,7 +73,7 @@ struct UpdateArgs {
 
 #[tool_router]
 impl QuietMcp {
-    #[tool(description = "列出 Quiet.md 文档库中的全部文档（id、标题、父级、时间戳）")]
+    #[tool(description = "列出书黎文档库中的全部文档（id、标题、父级、时间戳）")]
     fn list_documents(&self) -> Result<CallToolResult, McpError> {
         match self.lib.list_documents() {
             Ok(v) => Self::ok(v),
@@ -114,7 +114,7 @@ impl QuietMcp {
         }
     }
 
-    #[tool(description = "将文档移入回收站（可从 Quiet.md 应用内恢复）")]
+    #[tool(description = "将文档移入回收站（可从书黎应用内恢复）")]
     fn trash_document(&self, Parameters(args): Parameters<IdArgs>) -> Result<CallToolResult, McpError> {
         match self.lib.trash_document(&args.id) {
             Ok(v) => Self::ok(v),
@@ -134,7 +134,7 @@ impl QuietMcp {
 #[tool_handler(
     name = "quiet-md",
     version = "0.1.4",
-    instructions = "Quiet.md 本地文档库 MCP。文档以 DocxXML 存在磁盘，本服务用 Markdown 读写。工具：list_documents / get_document / search_documents / create_document / update_document / trash_document / list_folders。默认库路径与 App 相同：~/Documents/Quiet.md，可用 QUIET_MD_HOME 或 --home 覆盖。"
+    instructions = "书黎本地文档库 MCP。文档以 DocxXML 存在磁盘，本服务用 Markdown 读写。工具：list_documents / get_document / search_documents / create_document / update_document / trash_document / list_folders。默认库路径与 App 相同：~/Documents/书黎，可用 QUIET_MD_HOME 或 --home 覆盖。"
 )]
 impl ServerHandler for QuietMcp {}
 

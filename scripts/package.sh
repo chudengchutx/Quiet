@@ -16,7 +16,7 @@
 set -e
 cd "$(dirname "$0")/.."
 version=${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
-bundle_id=${BUNDLE_ID:-app.quietmd.mac}
+bundle_id=${BUNDLE_ID:-com.chudeng.shuli}
 profile=${NOTARY_PROFILE:-quiet-md}
 sign_id=${CODESIGN_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)}
 [ -n "$sign_id" ] || {
@@ -26,8 +26,8 @@ sign_id=${CODESIGN_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*
 }
 
 out=dist
-app="$out/quiet.md.app"
-dmg="$out/quiet.md-$version.dmg"
+app="$out/书黎.app"
+dmg="$out/Shuli-$version.dmg"
 
 echo "== 编译 $version"
 cargo build --release --locked
@@ -49,8 +49,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>quiet.md</string>
-  <key>CFBundleDisplayName</key><string>quiet.md</string>
+  <key>CFBundleName</key><string>书黎</string>
+  <key>CFBundleDisplayName</key><string>书黎</string>
   <key>CFBundleIdentifier</key><string>$bundle_id</string>
   <key>CFBundleExecutable</key><string>quiet_md</string>
   <key>CFBundleIconFile</key><string>app-icon</string>
@@ -59,7 +59,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$version</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>quiet.md 把文档库放在「文稿」里的 quiet.md 文件夹。</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>书黎把文档库放在「文稿」里的「书黎」文件夹。</string>
 </dict></plist>
 PLIST
 
@@ -72,7 +72,7 @@ rm -rf "$out/dmg-root"
 mkdir -p "$out/dmg-root"
 cp -R "$app" "$out/dmg-root/"
 ln -s /Applications "$out/dmg-root/Applications"
-hdiutil create -quiet -volname "quiet.md" -srcfolder "$out/dmg-root" -ov -format UDZO "$dmg"
+hdiutil create -quiet -volname "书黎" -srcfolder "$out/dmg-root" -ov -format UDZO "$dmg"
 rm -rf "$out/dmg-root"
 codesign --force --timestamp --sign "$sign_id" "$dmg"
 
