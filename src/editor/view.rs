@@ -539,6 +539,43 @@ impl Editor {
         cx.notify();
     }
 
+    /// Fold or unfold every heading in the document (for review / outline reading).
+    pub fn fold_all_headings(&mut self, fold: bool, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
+        if self.core.set_all_headings_folded(fold) {
+            if self.core.dirty {
+                self.core.dirty = false;
+                cx.emit(EditorEvent::Changed);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn has_headings(&self) -> bool { self.core.has_headings() }
+    pub fn has_unfolded_headings(&self) -> bool { self.core.has_unfolded_headings() }
+
+    /// Replace the document contents in place as one undoable step (e.g. Feishu refresh).
+    pub fn replace_document(&mut self, doc: Document, cx: &mut Context<Self>) {
+        self.core.checkpoint(core::EditKind::Other);
+        self.core.doc = doc;
+        self.core.sel = Selection::caret(Pos::new(TITLE, 0));
+        self.core.block_sel = None;
+        self.core.cell_sel = None;
+        self.core.generation += 1;
+        self.core.dirty = false;
+        self.marked = None;
+        self.menu = None;
+        self.slash = None;
+        self.cat_generation = None;
+        self.img.generation += 1;
+        self.ro_doc = self.read_only.then(|| self.core.doc.clone());
+        self.refresh_find(false, cx);
+        cx.emit(EditorEvent::Changed);
+        cx.notify();
+    }
+
     /// 重命名 from the sidebar: swap the title text as one undoable edit,
     /// leaving the caret (clamped) and the scroll position alone.
     /// The open document's child pages, for 子页面列表 blocks.

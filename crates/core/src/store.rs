@@ -49,6 +49,9 @@ pub struct Meta {
     /// 「读到这里」(decimal string). Cleared when the block is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_mark: Option<String>,
+    /// Original Feishu/Lark URL when imported via link, enabling one-click refresh.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feishu_url: Option<String>,
 }
 
 fn catalogue_closed_default() -> bool { true }
@@ -60,6 +63,7 @@ impl Default for Meta {
             width: PageWidth::default(), catalogue_closed: true,
             parent: None, order: 0, starred: 0, reading: false,
             info: InfoRow::default(), refs_hidden: false, read_mark: None,
+            feishu_url: None,
         }
     }
 }

@@ -127,6 +127,15 @@ impl Workspace {
         let starred = entry.is_some_and(|e| e.meta.starred > 0);
         let width = entry.map(|e| e.meta.width).unwrap_or_default();
         let refs_shown = !entry.is_some_and(|e| e.meta.refs_hidden);
+        let feishu_url = entry.and_then(|e| e.meta.feishu_url.clone());
+        let (has_headings, fold_next) = self
+            .editor
+            .as_ref()
+            .map(|ed| {
+                let r = ed.read(cx);
+                (r.has_headings(), r.has_unfolded_headings())
+            })
+            .unwrap_or((false, false));
         let sub = self.doc_sub;
         let hover_sub = |s: Option<DocSub>| {
             cx.listener(move |w: &mut Workspace, hovered: &bool, _, cx| {
@@ -161,6 +170,41 @@ impl Workspace {
                     .on_hover(hover_sub(None))
                     .on_click(cx.listener(|w, _, window, cx| w.find_in_doc(false, window, cx))),
             )
+            .when(has_headings, |d| {
+                d.child(
+                    menu_item(
+                        "dm-fold-all",
+                        if fold_next { "chevron-right" } else { "chevron-down" },
+                        if fold_next { crate::settings::tr("折叠全部标题", "Collapse all headings") } else { crate::settings::tr("展开全部标题", "Expand all headings") },
+                        false,
+                        false,
+                    )
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.close_doc_menu(cx);
+                        if let Some(ed) = w.editor.clone() {
+                            ed.update(cx, |e, cx| e.fold_all_headings(fold_next, cx));
+                        }
+                    })),
+                )
+            })
+            .when_some(feishu_url, |d, url| {
+                let sync_id = id.clone();
+                d.child(
+                    menu_item(
+                        "dm-feishu-sync",
+                        "export",
+                        crate::settings::tr("从飞书同步更新", "Refresh from Feishu"),
+                        false,
+                        false,
+                    )
+                    .on_hover(hover_sub(None))
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        w.close_doc_menu(cx);
+                        w.refresh_from_feishu(sync_id.clone(), url.clone(), window, cx);
+                    })),
+                )
+            })
             .child(divider())
             .child(
                 menu_item("dm-move", "folder-input", crate::settings::text("移动到"), false, false)

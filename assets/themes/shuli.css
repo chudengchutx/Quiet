@@ -1,0 +1,390 @@
+/*
+ * 书黎专属文档主题：暖纸与鼠尾草绿
+ *
+ * 温润象牙纸面 #FCF9F2、暖炭墨正文 #2D2A26、鼠尾草绿强调 #5E7F5A（与小团子图标呼应），
+ * 16 / 27 舒展行距、柔和圆角高亮块与低刺眼暖色代码块，适合长时间阅读与整理笔记。
+ */
+
+:root {
+  --theme-name: "书黎暖纸";
+  --theme-name-en: "Shuli Paper";
+  --theme-author: "书黎";
+  --theme-description: "温润象牙纸面、暖炭墨正文与鼠尾草绿点缀，柔和护眼。";
+  /* 块的画法：craft 或 feishu */
+  --theme-base: craft;
+
+  /* 书黎基础色 */
+  --shuli-paper: #fcf9f2;
+  --shuli-surface: #f4efe4;
+  --shuli-ink: #2d2a26;
+  --shuli-muted: #787166;
+  --shuli-faint: rgba(45, 42, 38, 0.36);
+  --shuli-sage: #5e7f5a;
+  --shuli-sage-hover: #4c6b48;
+  --shuli-sage-tint: #ebf2e9;
+  --shuli-divider: rgba(45, 42, 38, 0.14);
+
+  /* 文字颜色 */
+  --color-gray: #787166;
+  --color-red: #c44b44;
+  --color-orange: #c96f28;
+  --color-yellow: #b68421;
+  --color-green: #4e7a4a;
+  --color-blue: #3f6f97;
+  --color-purple: #7d5b9c;
+
+  /* 文字高亮 */
+  --highlight-light-gray: #eeebe2;
+  --highlight-light-red: #f9e4e1;
+  --highlight-light-orange: #fae9d7;
+  --highlight-light-yellow: #f9f0cc;
+  --highlight-light-green: #e7f1e5;
+  --highlight-light-blue: #e3eef5;
+  --highlight-light-purple: #efe9f6;
+  --highlight-medium-gray: #e1dcd0;
+  --highlight-gray: #d8d2c4;
+  --highlight-red: #f5cec8;
+  --highlight-orange: #f5d6b5;
+  --highlight-yellow: #f5e29e;
+  --highlight-green: #cfe3cb;
+  --highlight-blue: #c8dfee;
+  --highlight-purple: #ddd0ec;
+
+  /* 块背景 */
+  --background-light-gray: #f3efe6;
+  --background-light-red: #fbf0ee;
+  --background-light-orange: #fcf3e8;
+  --background-light-yellow: #fbf7e4;
+  --background-light-green: #eff6ed;
+  --background-light-blue: #eef5fa;
+  --background-light-purple: #f5f0fa;
+  --background-medium-gray: #e8e3d7;
+  --background-gray: #e5dfd2;
+  --background-medium-red: #f7dcd8;
+  --background-medium-orange: #f8e2c9;
+  --background-medium-yellow: #f7ecbe;
+  --background-medium-green: #dcebd9;
+  --background-medium-blue: #d9e9f5;
+  --background-medium-purple: #e7ddf3;
+
+  /* 高亮块底色 */
+  --callout-light-gray: #f3efe6;
+  --callout-light-red: #fbf0ee;
+  --callout-light-orange: #fcf3e8;
+  --callout-light-yellow: #fbf7e4;
+  --callout-light-green: #eff6ed;
+  --callout-light-blue: #eef5fa;
+  --callout-light-purple: #f5f0fa;
+  --callout-medium-gray: #e8e3d7;
+  --callout-gray: #e5dfd2;
+  --callout-medium-red: #f7dcd8;
+  --callout-medium-orange: #f8e2c9;
+  --callout-medium-yellow: #f7ecbe;
+  --callout-medium-green: #dcebd9;
+  --callout-medium-blue: #d9e9f5;
+  --callout-medium-purple: #e7ddf3;
+
+  /* 高亮块边框 */
+  --border-gray: #dfd9cc;
+  --border-red: #ecc3bd;
+  --border-orange: #edd0ae;
+  --border-yellow: #ebd99c;
+  --border-green: #c2d9be;
+  --border-blue: #bfd6e8;
+  --border-purple: #d2c2e3;
+
+  /* 界面细节 */
+  --token-text-caption: var(--shuli-muted);
+  --token-text-placeholder: var(--shuli-faint);
+  --token-block-placeholder: var(--shuli-faint);
+  --token-text-disabled: rgba(45, 42, 38, 0.30);
+  --token-text-code: #3b3732;
+  --token-primary-500: var(--shuli-sage);
+  --token-primary-fill-1: var(--shuli-sage-tint);
+  --token-bg-overlay: var(--shuli-surface);
+  --token-line-divider: rgba(45, 42, 38, 0.10);
+  --token-line-border: rgba(45, 42, 38, 0.14);
+  --token-fill-hover: rgba(45, 42, 38, 0.05);
+  --token-fill-hover-strong: rgba(45, 42, 38, 0.08);
+  --token-fill-pressed: rgba(45, 42, 38, 0.12);
+  --token-fill-turninto-active: var(--shuli-sage-tint);
+  --token-block-hover: rgba(94, 127, 90, 0.08);
+  --token-block-selected: rgba(94, 127, 90, 0.18);
+  --token-handle-active: rgba(45, 42, 38, 0.07);
+  --token-size-cell: #f2ede3;
+  --token-size-cell-border: #e4ded0;
+  --token-size-cell-active: #9cb898;
+  --token-size-cell-disabled: var(--shuli-sage-tint);
+  --token-swatch-border: rgba(45, 42, 38, 0.14);
+  --token-block-bg-area: rgba(45, 42, 38, 0.04);
+  --token-scrollbar-thumb: rgba(45, 42, 38, 0.24);
+  --token-shadow: rgba(45, 42, 38, 0.10);
+  --token-code-hover-ring: rgba(94, 127, 90, 0.36);
+  --token-pinned: var(--shuli-sage);
+  --token-table-bar-hover: #e5dfd3;
+  --token-table-bar-selected: #d3e2d0;
+  --token-danger-bar: #e3716b;
+  --token-danger-cell: #fdf0ef;
+  --token-danger: #c9463f;
+  --token-sidebar-text: rgba(45, 42, 38, 0.86);
+  --token-sidebar-hover: rgba(45, 42, 38, 0.05);
+  --token-sidebar-selected: rgba(94, 127, 90, 0.14);
+  --token-sidebar-section: #5b554c;
+  --token-button-border: rgba(45, 42, 38, 0.12);
+  --token-code-gutter-line: #e7e1d4;
+  --token-caption: var(--shuli-muted);
+  --token-menu-highlight: var(--shuli-sage);
+  --token-popover-bg: #fcfaf4;
+}
+
+.page {
+  background-color: var(--shuli-paper);
+  color: var(--shuli-ink);
+  font-family: system-ui;
+  font-size: 16px;
+  line-height: 27px;
+  max-width: 820px;
+  caret-color: var(--shuli-sage);
+}
+
+::selection {
+  background-color: rgba(94, 127, 90, 0.24);
+}
+
+p {
+  margin-bottom: 9px;
+}
+
+.title {
+  font-family: system-ui;
+  font-size: 34px;
+  line-height: 48px;
+  font-weight: 600;
+  color: var(--shuli-ink);
+}
+
+h1 {
+  font-family: system-ui;
+  font-size: 26px;
+  line-height: 36px;
+  font-weight: 600;
+  color: inherit;
+  margin-top: 28px;
+  margin-bottom: 10px;
+}
+
+h2 {
+  font-family: system-ui;
+  font-size: 22px;
+  line-height: 31px;
+  font-weight: 600;
+  color: inherit;
+  margin-top: 24px;
+  margin-bottom: 8px;
+}
+
+h3 {
+  font-family: system-ui;
+  font-size: 19px;
+  line-height: 27px;
+  font-weight: 600;
+  color: inherit;
+  margin-top: 20px;
+  margin-bottom: 6px;
+}
+
+h4 {
+  font-family: system-ui;
+  font-size: 17px;
+  line-height: 25px;
+  font-weight: 600;
+  color: inherit;
+  margin-top: 16px;
+  margin-bottom: 6px;
+}
+
+h5 {
+  font-family: system-ui;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: inherit;
+  margin-top: 14px;
+  margin-bottom: 4px;
+}
+
+h6 {
+  font-family: system-ui;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: inherit;
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+
+h7 {
+  font-family: system-ui;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: inherit;
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+
+h8 {
+  font-family: system-ui;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: inherit;
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+
+h9 {
+  font-family: system-ui;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  color: inherit;
+  margin-top: 12px;
+  margin-bottom: 4px;
+}
+
+strong {
+  font-weight: 600;
+  color: inherit;
+}
+
+a {
+  color: var(--shuli-sage);
+  text-decoration: underline;
+  text-decoration-color: rgba(94, 127, 90, 0.42);
+}
+
+a:hover {
+  color: var(--shuli-sage-hover);
+}
+
+code {
+  color: #b45338;
+  background-color: rgba(135, 124, 104, 0.14);
+  border-color: transparent;
+  border-radius: 4px;
+  padding-left: 5px;
+}
+
+pre {
+  font-family: ui-monospace;
+  font-size: 13.5px;
+  line-height: 21px;
+  color: var(--shuli-ink);
+  background-color: var(--shuli-surface);
+  border-color: #e6dfd1;
+  border-radius: 8px;
+}
+
+.line-numbers {
+  display: block;
+  color: #a89f91;
+  background-color: #efe9dc;
+}
+
+blockquote {
+  border-left-width: 3px;
+  border-left-color: var(--shuli-sage);
+  padding-left: 16px;
+  color: var(--shuli-muted);
+  font-style: normal;
+}
+
+ul {
+  padding-left: 24px;
+}
+
+ul li::marker {
+  color: var(--shuli-sage);
+}
+
+ol li::marker {
+  color: var(--shuli-sage);
+}
+
+.task {
+  width: 17px;
+  border-radius: 5px;
+  border-color: rgba(94, 127, 90, 0.55);
+}
+
+.task:checked {
+  background-color: var(--shuli-sage);
+  color: #ffffff;
+}
+
+.task-done {
+  color: rgba(45, 42, 38, 0.38);
+  text-decoration: line-through;
+}
+
+hr {
+  border-top-style: solid;
+  border-top-width: 1px;
+  border-top-color: var(--shuli-divider);
+}
+
+table {
+  font-size: 14px;
+  line-height: 21px;
+  border-color: #e3dccd;
+  border-radius: 4px;
+}
+
+th {
+  background-color: var(--shuli-surface);
+}
+
+.callout {
+  border-radius: 8px;
+  border-width: 1px;
+  padding-top: 14px;
+  padding-left: 16px;
+}
+
+/* 代码高亮：柔和暖调 */
+.token.comment {
+  color: #938b7f;
+}
+
+.token.keyword {
+  color: #a64d56;
+}
+
+.token.tag {
+  color: #a64d56;
+}
+
+.token.string {
+  color: #5c7a48;
+}
+
+.token.number {
+  color: #8859a3;
+}
+
+.token.boolean {
+  color: #8859a3;
+}
+
+.token.class-name {
+  color: #3d6f96;
+}
+
+.token.attr-name {
+  color: #3d6f96;
+}
+
+.token.function {
+  color: #b06c28;
+}

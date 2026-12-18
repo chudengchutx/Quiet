@@ -65,3 +65,6 @@ unusual_byte_groupings = "allow"
 
 [lints]
 workspace = true
+
+[profile.release]
+strip = "symbols"

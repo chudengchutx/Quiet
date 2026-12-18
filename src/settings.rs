@@ -8,13 +8,22 @@ use crate::ui::{TitleBarExt, TipExt};
 use crate::sidebar as sb;
 use gpui::{prelude::FluentBuilder, *};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 // ---- preferences
 
 static FEISHU: AtomicBool = AtomicBool::new(false);
 static ENGLISH: AtomicBool = AtomicBool::new(true);
+/// Cached typography overrides for zero-lock hot-path reads in `themes::Style`.
+/// `FONT_SIZE`: 0 = theme default, else 14/15/16/17.
+static FONT_SIZE: AtomicU8 = AtomicU8::new(0);
+/// `LINE_SPACING`: 0 = theme, 1 = compact (1.45x), 2 = comfort (1.65x), 3 = loose (1.85x).
+static LINE_SPACING: AtomicU8 = AtomicU8::new(0);
+/// `PAGE_WIDTH`: 0 = theme, 1 = narrow (740), 2 = wide (980), 3 = extra-wide (1260).
+static PAGE_WIDTH: AtomicU8 = AtomicU8::new(0);
+/// `FONT_FAMILY`: 0 = theme, 1 = PingFang SC, 2 = Songti SC, 3 = Kaiti SC.
+static FONT_FAMILY: AtomicU8 = AtomicU8::new(0);
 static PREFS: RwLock<Option<Preferences>> = RwLock::new(None);
 
 /// The active document theme draws blocks the 飞书 way (else Craft's).
@@ -22,6 +31,19 @@ pub fn feishu() -> bool { FEISHU.load(Ordering::Relaxed) }
 pub(crate) fn set_base(feishu: bool) { FEISHU.store(feishu, Ordering::Relaxed); }
 pub fn english() -> bool { ENGLISH.load(Ordering::Relaxed) }
 pub fn tr(zh: &'static str, en: &'static str) -> &'static str { if english() { en } else { zh } }
+pub fn body_font_size_override() -> Option<f32> {
+    let n = FONT_SIZE.load(Ordering::Relaxed);
+    (n >= 12 && n <= 24).then_some(n as f32)
+}
+pub fn line_spacing_ratio_override() -> Option<f32> {
+    match LINE_SPACING.load(Ordering::Relaxed) { 1 => Some(1.45), 2 => Some(1.65), 3 => Some(1.85), _ => None }
+}
+pub fn page_width_override() -> Option<f32> {
+    match PAGE_WIDTH.load(Ordering::Relaxed) { 1 => Some(740.), 2 => Some(980.), 3 => Some(1260.), _ => None }
+}
+pub fn font_family_override() -> Option<&'static str> {
+    match FONT_FAMILY.load(Ordering::Relaxed) { 1 => Some("PingFang SC"), 2 => Some("Songti SC"), 3 => Some("Kaiti SC"), _ => None }
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -41,10 +63,30 @@ pub struct Preferences {
     pub appearance: String,
     /// macOS: hide the Dock icon; the menu bar extra stays available.
     pub hide_dock: bool,
+    /// Optional typography overrides (0 / "" = follow theme).
+    pub font_size: u8,
+    pub line_spacing: String,
+    pub page_width: String,
+    pub font_family: String,
 }
 
 impl Default for Preferences {
-    fn default() -> Self { Preferences { theme: String::new(), feishu: true, english: true, remote_images: true, quick_hotkey: true, auto_update: true, appearance: String::new(), hide_dock: false } }
+    fn default() -> Self {
+        Preferences {
+            theme: String::new(),
+            feishu: true,
+            english: true,
+            remote_images: true,
+            quick_hotkey: true,
+            auto_update: true,
+            appearance: String::new(),
+            hide_dock: false,
+            font_size: 0,
+            line_spacing: String::new(),
+            page_width: String::new(),
+            font_family: String::new(),
+        }
+    }
 }
 
 impl Preferences {
@@ -63,8 +105,13 @@ pub fn load() {
 fn apply(p: Preferences) {
     FEISHU.store(p.feishu, Ordering::Relaxed);
     ENGLISH.store(p.english, Ordering::Relaxed);
+    FONT_SIZE.store(p.font_size, Ordering::Relaxed);
+    LINE_SPACING.store(match p.line_spacing.as_str() { "compact" => 1, "comfort" => 2, "loose" => 3, _ => 0 }, Ordering::Relaxed);
+    PAGE_WIDTH.store(match p.page_width.as_str() { "narrow" => 1, "wide" => 2, "full" => 3, _ => 0 }, Ordering::Relaxed);
+    FONT_FAMILY.store(match p.font_family.as_str() { "pingfang" => 1, "songti" => 2, "kaiti" => 3, _ => 0 }, Ordering::Relaxed);
     // Before the themes are read (startup) the base comes from `feishu`.
     themes::select(&p.theme_id());
+    themes::touch();
     apply_dock_policy(p.hide_dock);
     *PREFS.write().unwrap() = Some(p);
 }
@@ -481,7 +528,11 @@ impl Workspace {
             if p.quick_hotkey { crate::quick_note::register(cx); } else { crate::quick_note::suspend_hotkey(); }
         }
         if p.appearance != old.appearance { apply_appearance(&p.appearance); }
-        if p.theme_id() != old.theme_id() || p.english != old.english || sync_dark(cx) {
+        let typo_changed = p.font_size != old.font_size
+            || p.line_spacing != old.line_spacing
+            || p.page_width != old.page_width
+            || p.font_family != old.font_family;
+        if p.theme_id() != old.theme_id() || p.english != old.english || typo_changed || sync_dark(cx) {
             refresh_all(self, cx);
         }
         cx.notify();
@@ -681,6 +732,34 @@ impl Workspace {
                 ]))
                 .children(errors.into_iter().chain(warnings.into_iter().take(8).map(|w| format!("{}：{w}", tr("未生效", "Ignored")))).map(|e| div().px(px(4.)).text_size(px(12.)).line_height(px(18.)).text_color(Theme::danger()).child(e)))
                 )
+            .child(div().w_full().flex().flex_col().gap(px(8.))
+                .child(caption(tr("阅读与排版", "Reading & typography")))
+                .child(group(None, vec![
+                    row(tr("正文字号", "Font size"), None, {
+                        let p = prefs();
+                        let at = match p.font_size { 14 => 1, 15 => 2, 16 => 3, 17 => 4, _ => 0 };
+                        segmented("typo-size", &[tr("默认", "Auto"), "14", "15", "16", "17"], at,
+                            |w, i, cx| w.set_pref(|p| p.font_size = [0, 14, 15, 16, 17][i], cx), cx)
+                    }).into_any_element(),
+                    row(tr("行距", "Line height"), None, {
+                        let p = prefs();
+                        let at = match p.line_spacing.as_str() { "compact" => 1, "comfort" => 2, "loose" => 3, _ => 0 };
+                        segmented("typo-line", &[tr("默认", "Auto"), tr("紧凑", "Compact"), tr("舒适", "Comfort"), tr("宽松", "Loose")], at,
+                            |w, i, cx| w.set_pref(|p| p.line_spacing = ["", "compact", "comfort", "loose"][i].into(), cx), cx)
+                    }).into_any_element(),
+                    row(tr("默认栏宽", "Column width"), None, {
+                        let p = prefs();
+                        let at = match p.page_width.as_str() { "narrow" => 1, "wide" => 2, "full" => 3, _ => 0 };
+                        segmented("typo-width", &[tr("默认", "Auto"), tr("适中", "Medium"), tr("宽栏", "Wide"), tr("超宽", "Full")], at,
+                            |w, i, cx| w.set_pref(|p| p.page_width = ["", "narrow", "wide", "full"][i].into(), cx), cx)
+                    }).into_any_element(),
+                    row(tr("正文字体", "Font family"), None, {
+                        let p = prefs();
+                        let at = match p.font_family.as_str() { "pingfang" => 1, "songti" => 2, "kaiti" => 3, _ => 0 };
+                        segmented("typo-font", &[tr("默认", "Auto"), tr("苹方", "PingFang"), tr("宋体", "Songti"), tr("楷体", "Kaiti")], at,
+                            |w, i, cx| w.set_pref(|p| p.font_family = ["", "pingfang", "songti", "kaiti"][i].into(), cx), cx)
+                    }).into_any_element(),
+                ])))
             .into_any_element()
     }
 
@@ -706,6 +785,8 @@ impl Workspace {
             .child(group(None, vec![
                 row(tr("文档库文件夹", "Documents folder"), Some(location.into()),
                     button("reveal-library", reveal).on_click(|_, _, cx| cx.reveal_path(&crate::store::Store::root_dir()))).into_any_element(),
+                row(tr("导出全部为 Markdown", "Export all as Markdown"), desc(tr("将整个文档库（保留父子层级与图片）导出为标准 Markdown 文件夹，随时可迁移备份。", "Export the whole library (keeping folder hierarchy and images) as standard Markdown files.")),
+                    button("export-all-md", tr("导出…", "Export…")).on_click(cx.listener(|w, _, _, cx| w.export_library_markdown(cx)))).into_any_element(),
                 row(tr("回收站", "Trash"), Some(if english() { format!("Deleted documents are kept for {} days.", crate::store::TRASH_DAYS) } else { format!("删除的文档保留 {} 天后自动清除。", crate::store::TRASH_DAYS) }.into()),
                     button("open-trash", tr("打开", "Open")).on_click(cx.listener(|w, _, _, cx| w.show_view(View::Trash, cx)))).into_any_element(),
             ]))

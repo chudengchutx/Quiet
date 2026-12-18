@@ -209,7 +209,7 @@ impl Style {
     fn def(&self, key: &str) -> Def {
         BY_KEY.get(key).map(|&i| if self.feishu { PROPS[i].feishu } else { PROPS[i].craft }).unwrap_or(Def::Unused)
     }
-    pub fn num(&self, key: &str) -> f32 {
+    fn raw_num(&self, key: &str) -> f32 {
         match self.values.get(key) {
             Some(Val::N(n)) => *n,
             _ => match self.def(key) {
@@ -217,6 +217,26 @@ impl Style {
                 // Unused by this base: fall back to the craft base's value.
                 _ => BY_KEY.get(key).and_then(|&i| if let Def::N(n) = PROPS[i].craft { Some(n) } else { None }).unwrap_or(0.),
             },
+        }
+    }
+    pub fn num(&self, key: &str) -> f32 {
+        match key {
+            "page.size" => crate::settings::body_font_size_override().unwrap_or_else(|| self.raw_num(key)),
+            "page.line" => {
+                let sz = self.num("page.size");
+                if let Some(r) = crate::settings::line_spacing_ratio_override() {
+                    return (sz * r).round();
+                }
+                let base_sz = self.raw_num("page.size");
+                let base_line = self.raw_num("page.line");
+                if base_sz > 0. && (sz - base_sz).abs() > 0.01 {
+                    (base_line * (sz / base_sz)).round()
+                } else {
+                    base_line
+                }
+            }
+            "page.width" => crate::settings::page_width_override().unwrap_or_else(|| self.raw_num(key)),
+            _ => self.raw_num(key),
         }
     }
     /// A colour property: its own value, its token's, or `None` (inherit).
@@ -238,6 +258,11 @@ impl Style {
         }
     }
     pub fn font(&self, key: &str) -> &'static str {
+        if key != "pre.font"
+            && let Some(f) = crate::settings::font_family_override()
+        {
+            return f;
+        }
         match self.values.get(key) {
             Some(Val::F(f)) => f,
             _ => match self.def(key) { Def::Family(f) => f, _ => SYSTEM },
@@ -288,11 +313,12 @@ impl Theme {
     pub fn customized(&self) -> bool { self.edited }
 }
 
-pub const BUNDLED: [(&str, &str); 4] = [
+pub const BUNDLED: [(&str, &str); 5] = [
     ("craft", include_str!("../assets/themes/craft.css")),
     ("feishu", include_str!("../assets/themes/feishu.css")),
     ("notion", include_str!("../assets/themes/notion.css")),
     ("obsidian", include_str!("../assets/themes/obsidian.css")),
+    ("shuli", include_str!("../assets/themes/shuli.css")),
 ];
 
 static THEMES: RwLock<Vec<Theme>> = RwLock::new(Vec::new());

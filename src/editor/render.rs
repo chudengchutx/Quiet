@@ -1083,12 +1083,15 @@ impl R<'_> {
                             .flex_none()
                             .items_center()
                             .gap(px(17.))
+                            .when(!folded && mermaid_src.is_some() && !show_code, |d| {
+                                d.px(px(8.)).py(px(2.)).rounded(px(6.)).bg(Theme::bg_body().opacity(0.92)).border_1().border_color(Theme::line_border())
+                            })
                             .when(!header_visible, |d| d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.)))
                             .when(!folded && mermaid_src.is_some() && !self.ed.read_only, |d| {
                                 d.child(
                                     header_btn("code-mermaid")
                                         .child(icon(if show_code { "eye-open" } else { "code" }, 14., Theme::text_caption()))
-                                        .child(if show_code { crate::settings::tr("仅图表", "Diagram") } else { crate::settings::tr("代码", "Code") })
+                                        .child(if show_code { crate::settings::tr("预览图表", "Diagram") } else { crate::settings::tr("查看源码", "Source") })
                                         .child(sep(-8.))
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -1138,9 +1141,10 @@ impl R<'_> {
                                     .child(crate::settings::tr("复制", "Copy"))
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
+                                        cx.listener(move |e, _, _, cx| {
                                             cx.stop_propagation();
                                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                            e.toast(crate::settings::tr("已复制代码", "Code copied"), cx);
                                         }),
                                     ),
                             ),
@@ -2450,12 +2454,15 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, width: f32, cx: &
                             .flex_none()
                             .items_center()
                             .gap(px(17.))
+                            .when(!folded && mermaid_src.is_some() && !show_code, |d| {
+                                d.px(px(8.)).py(px(2.)).rounded(px(6.)).bg(Theme::bg_body().opacity(0.92)).border_1().border_color(Theme::line_border())
+                            })
                             .when(!header_visible, |d| d.opacity(0.).group_hover(g.clone(), |s| s.opacity(1.)))
                             .when(!folded && mermaid_src.is_some() && !self.ed.read_only, |d| {
                                 d.child(
                                     header_btn("code-mermaid")
                                         .child(icon(if show_code { "eye-open" } else { "code" }, 16., Theme::text_caption()))
-                                        .child(if show_code { crate::settings::tr("仅图表", "Diagram") } else { crate::settings::tr("代码", "Code") })
+                                        .child(if show_code { crate::settings::tr("预览图表", "Diagram") } else { crate::settings::tr("查看源码", "Source") })
                                         .child(sep(-9.))
                                         .on_mouse_down(
                                             MouseButton::Left,
@@ -2505,9 +2512,10 @@ fn code_block_feishu(&self, b: &Block, lang: &str, wrap: bool, width: f32, cx: &
                                     .child(crate::settings::tr("复制", "Copy"))
                                     .on_mouse_down(
                                         MouseButton::Left,
-                                        cx.listener(move |_, _, _, cx| {
+                                        cx.listener(move |e, _, _, cx| {
                                             cx.stop_propagation();
                                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                                            e.toast(crate::settings::tr("已复制代码", "Code copied"), cx);
                                         }),
                                     ),
                             ),

@@ -314,6 +314,32 @@ impl Editor {
             let at = self.list.logical_scroll_top();
             if at.item_ix == 0 { (super::cover::cover_height(window) - f32::from(at.offset_in_item)).max(0.) } else { 0. }
         });
+        let fold_btn = (list_w.is_some() && !self.read_only && self.core.has_headings()).then(|| {
+            let fold = self.core.has_unfolded_headings();
+            div()
+                .id(SharedString::from(format!("cat-fold-all-{fold}")))
+                .absolute()
+                .left(px(42.))
+                .top(px(10.))
+                .size(px(24.))
+                .rounded(px(4.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .group("cat-fold")
+                .hover(|s| s.bg(Theme::fill_hover_strong()))
+                .active(|s| s.bg(theme::ta(31, 35, 41, 0.2)))
+                .child(
+                    icon(if fold { "code-fold-right" } else { "code-fold-down" }, 16., Theme::text_caption())
+                        .group_hover("cat-fold", |s| s.text_color(theme::c(craft::old::B500))),
+                )
+                .tip_label(
+                    if fold { crate::settings::tr("折叠全部标题", "Collapse all headings") } else { crate::settings::tr("展开全部标题", "Expand all headings") }.into(),
+                    TipSide::Above,
+                )
+                .on_click(cx.listener(move |ed, _, _, cx| ed.fold_all_headings(fold, cx)))
+        });
         let body = list_w.map(|w| self.catalogue_list(w, f32::from(pane.height) - top - PIN_H - 40., window, cx));
         Some(
             div()
@@ -329,6 +355,7 @@ impl Editor {
                 .when(floating, |d| d.bg(theme::ta(255, 255, 255, 0.96)).rounded(px(8.)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(pin)
+                .children(fold_btn)
                 .children(body)
                 .into_any_element(),
         )

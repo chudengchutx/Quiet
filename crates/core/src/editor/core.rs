@@ -1815,6 +1815,45 @@ impl Core {
         self.fix_selection_after_fold(id);
     }
 
+    /// Whether the document contains any heading blocks.
+    pub fn has_headings(&self) -> bool {
+        fn walk(blocks: &[Block]) -> bool {
+            blocks.iter().any(|b| matches!(b.kind, BlockKind::Heading { .. }) || walk(&b.children))
+        }
+        walk(&self.doc.blocks)
+    }
+
+    /// Whether any heading in the document is currently unfolded.
+    pub fn has_unfolded_headings(&self) -> bool {
+        fn walk(blocks: &[Block]) -> bool {
+            blocks.iter().any(|b| (matches!(b.kind, BlockKind::Heading { .. }) && !b.folded) || walk(&b.children))
+        }
+        walk(&self.doc.blocks)
+    }
+
+    /// Fold or unfold every heading in the document as one operation.
+    pub fn set_all_headings_folded(&mut self, fold: bool) -> bool {
+        fn walk(blocks: &mut [Block], fold: bool, changed: &mut bool) {
+            for b in blocks {
+                if matches!(b.kind, BlockKind::Heading { .. }) && b.folded != fold {
+                    b.folded = fold;
+                    *changed = true;
+                }
+                walk(&mut b.children, fold, changed);
+            }
+        }
+        let mut changed = false;
+        walk(&mut self.doc.blocks, fold, &mut changed);
+        if !changed {
+            return false;
+        }
+        self.generation += 1;
+        self.dirty = true;
+        let first = self.doc.blocks.first().map(|b| b.id).unwrap_or(TITLE);
+        self.fix_selection_after_fold(first);
+        true
+    }
+
     /// The last block a folded heading hides (itself when nothing is hidden),
     /// so content added "after" it lands below the folded section.
     pub fn fold_end(&self, id: BlockId) -> BlockId {

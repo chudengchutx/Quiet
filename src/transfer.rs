@@ -215,6 +215,110 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Export the entire document library as a standard Markdown folder tree (preserving
+    /// parent/child hierarchy and copying referenced local images into `assets/`).
+    pub(crate) fn export_library_markdown(&mut self, cx: &mut Context<Self>) {
+        let picked = crate::devtools::take_pick().and_then(|p| p.into_iter().next());
+        let prompt = picked.is_none().then(|| {
+            cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some(crate::settings::tr("选择导出文件夹", "Choose export folder").into()),
+                extensions: None,
+            })
+        });
+        let entries = self.entries.clone();
+        // Snapshot every document up front (live editor content for the open doc, store for the rest).
+        let mut docs: std::collections::HashMap<String, Document> = std::collections::HashMap::new();
+        for e in &entries {
+            if let Some(d) = self.doc_of(&e.id, cx) {
+                docs.insert(e.id.clone(), d);
+            }
+        }
+        cx.spawn(async move |this, cx| {
+            let base_dir = match prompt {
+                Some(p) => p.await.ok().and_then(Result::ok).flatten().and_then(|v| v.into_iter().next()),
+                None => picked,
+            };
+            let Some(base_dir) = base_dir else { return };
+            let root_name = crate::settings::tr("书黎导出", "Shuli-Export");
+            let mut target = base_dir.join(root_name);
+            let mut n = 2usize;
+            while target.exists() {
+                target = base_dir.join(format!("{root_name}-{n}"));
+                n += 1;
+            }
+            let target_out = target.clone();
+            let res: anyhow::Result<usize> = cx
+                .background_executor()
+                .spawn(async move {
+                    std::fs::create_dir_all(&target)?;
+                    let tree = crate::tree::Tree::new(&entries);
+                    let mut count = 0usize;
+                    fn walk(
+                        parent: Option<&str>,
+                        dir: &Path,
+                        tree: &crate::tree::Tree<'_>,
+                        docs: &std::collections::HashMap<String, Document>,
+                        count: &mut usize,
+                    ) -> anyhow::Result<()> {
+                        let mut used = std::collections::HashSet::new();
+                        for e in tree.children(parent) {
+                            let Some(doc) = docs.get(&e.id) else { continue };
+                            let raw = file_name(doc);
+                            let base = if raw.trim().is_empty() { "未命名文档".to_string() } else { raw };
+                            let mut name = base.clone();
+                            let mut idx = 2usize;
+                            while !used.insert(name.to_lowercase()) {
+                                name = format!("{base} ({idx})");
+                                idx += 1;
+                            }
+                            let kids = tree.children(Some(&e.id));
+                            let subs: Vec<String> = kids.iter().map(|k| k.title.clone()).collect();
+                            let out = crate::markdown::export(
+                                doc,
+                                &crate::markdown::Options { sub_pages: &subs, assets: Some("assets") },
+                            );
+                            std::fs::write(dir.join(format!("{name}.md")), &out.text)?;
+                            for (src, rel) in &out.files {
+                                let to = dir.join(rel);
+                                if let Some(p) = to.parent() {
+                                    let _ = std::fs::create_dir_all(p);
+                                }
+                                let _ = std::fs::copy(src, &to);
+                            }
+                            *count += 1;
+                            if !kids.is_empty() {
+                                let sub_dir = dir.join(&name);
+                                std::fs::create_dir_all(&sub_dir)?;
+                                walk(Some(&e.id), &sub_dir, tree, docs, count)?;
+                            }
+                        }
+                        Ok(())
+                    }
+                    walk(None, &target, &tree, &docs, &mut count)?;
+                    Ok(count)
+                })
+                .await;
+            let _ = this.update(cx, |w, cx| match res {
+                Ok(n) => {
+                    let folder = target_out.file_name().and_then(|s| s.to_str()).unwrap_or("书黎导出");
+                    w.show_toast_kind(
+                        ToastKind::Info,
+                        &crate::localized_format!("已导出 {} 篇文档到「{}」", "Exported {} documents to \"{}\"", n, folder),
+                        cx,
+                    );
+                }
+                Err(e) => {
+                    eprintln!("export_library_markdown: {e:#}");
+                    w.show_toast_kind(ToastKind::Error, crate::settings::tr("导出文档库失败", "Could not export library"), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// 导出: the .md where the user picks; 所有内容 copies local images into
     /// `<name>.assets` beside it.
     fn export_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -497,6 +601,7 @@ impl Workspace {
         }
         let (tx, rx) = std::sync::mpsc::channel::<ImportEvent>();
         let tx_progress = tx.clone();
+        let source_url = url.clone();
         cx.background_executor()
             .spawn(async move {
                 let progress = move |msg: &str| {
@@ -540,6 +645,7 @@ impl Workspace {
                         w.import_link = None;
                         match w.store.create_from(&doc) {
                             Ok(id) => {
+                                let _ = w.store.update_meta(&id, |m| m.feishu_url = Some(source_url.clone()));
                                 w.entries = w.store.list();
                                 w.sort();
                                 w.open(&id, window, cx);
@@ -570,6 +676,45 @@ impl Workspace {
                     }
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Re-fetch a Feishu-imported document from its saved source URL and update it in place.
+    pub(crate) fn refresh_from_feishu(&mut self, id: String, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_toast_kind(ToastKind::Info, crate::settings::tr("正在从飞书同步更新…", "Refreshing from Feishu…"), cx);
+        let root = fdl_core::store::Store::root_dir();
+        let assets = fdl_core::store::Store::assets_dir();
+        let auth = crate::feishu_import::load_auth(&root);
+        let task = cx.background_executor().spawn(async move {
+            crate::feishu_import::import_from_url(&url, &auth, &assets, None).map_err(|e| format!("{e:#}"))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            let _ = this.update_in(cx, |w, _window, cx| {
+                match result {
+                    Ok(doc) => {
+                        let save_res = w.store.save(&id, &doc);
+                        if save_res.is_err() {
+                            w.show_toast_kind(ToastKind::Error, crate::settings::tr("同步保存失败", "Could not save refreshed document"), cx);
+                            return;
+                        }
+                        if w.current.as_deref() == Some(id.as_str())
+                            && let Some(ed) = w.editor.clone()
+                        {
+                            ed.update(cx, |e, cx| e.replace_document(doc, cx));
+                        }
+                        w.entries = w.store.list();
+                        w.sort();
+                        w.show_toast_kind(ToastKind::Info, crate::settings::tr("已从飞书同步更新", "Refreshed from Feishu"), cx);
+                        cx.notify();
+                    }
+                    Err(e) => {
+                        eprintln!("feishu refresh {id}: {e}");
+                        w.show_toast_kind(ToastKind::Error, crate::settings::tr("从飞书同步失败，请检查网络或飞书授权", "Failed to refresh from Feishu"), cx);
+                    }
+                }
             });
         })
         .detach();
