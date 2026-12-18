@@ -110,7 +110,7 @@ unsafe fn install_item() {
     let button: *mut Object = msg_send![item, button];
     if !button.is_null() {
         let _: () = msg_send![button, setImage: image];
-        let _: () = msg_send![button, setToolTip: ns_string(crate::settings::tr("书黎", "Shuli"))];
+        let _: () = msg_send![button, setToolTip: ns_string("Puff")];
     }
     let _: () = msg_send![image, release];
 
@@ -124,7 +124,7 @@ unsafe fn install_item() {
     let _: () = msg_send![show, release];
     let sep: *mut Object = msg_send![class!(NSMenuItem), separatorItem];
     let _: () = msg_send![menu, addItem: sep];
-    let quit_title = ns_string(crate::settings::tr("退出书黎", "Quit Shuli"));
+    let quit_title = ns_string(crate::settings::tr("退出 Puff", "Quit Puff"));
     let quit: *mut Object = msg_send![class!(NSMenuItem), alloc];
     let quit: *mut Object = msg_send![quit, initWithTitle: quit_title action: sel!(quitApp:) keyEquivalent: ns_string("")];
     let _: () = msg_send![quit, setTarget: target];

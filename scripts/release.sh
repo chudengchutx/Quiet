@@ -9,7 +9,7 @@ cargo build --release --locked
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 arch=$(uname -m)
 out=$(mktemp -d "$PWD/dist-release.XXXXXX")
-app="$out/书黎.app"
+app="$out/Puff.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/quiet_md "$app/Contents/MacOS/"
 cp target/release/quiet-md-mcp "$app/Contents/MacOS/"
@@ -26,9 +26,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>书黎</string>
-<key>CFBundleDisplayName</key><string>书黎</string>
-<key>CFBundleIdentifier</key><string>com.chudeng.shuli</string>
+<key>CFBundleName</key><string>Puff</string>
+<key>CFBundleDisplayName</key><string>Puff</string>
+<key>CFBundleIdentifier</key><string>com.chudeng.puff</string>
 <key>CFBundleExecutable</key><string>quiet_md</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -36,7 +36,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSDocumentsFolderUsageDescription</key><string>书黎将笔记保存在文稿中的「书黎」文件夹。</string>
+<key>NSDocumentsFolderUsageDescription</key><string>Puff 将笔记保存在文稿中的「Puff」文件夹。</string>
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"

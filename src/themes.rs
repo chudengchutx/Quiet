@@ -318,7 +318,7 @@ pub const BUNDLED: [(&str, &str); 5] = [
     ("feishu", include_str!("../assets/themes/feishu.css")),
     ("notion", include_str!("../assets/themes/notion.css")),
     ("obsidian", include_str!("../assets/themes/obsidian.css")),
-    ("shuli", include_str!("../assets/themes/shuli.css")),
+    ("puff", include_str!("../assets/themes/puff.css")),
 ];
 
 static THEMES: RwLock<Vec<Theme>> = RwLock::new(Vec::new());

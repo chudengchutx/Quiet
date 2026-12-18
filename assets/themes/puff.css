@@ -1,28 +1,28 @@
 /*
- * 书黎专属文档主题：暖纸与鼠尾草绿
+ * Puff 专属文档主题：暖纸与鼠尾草绿
  *
  * 温润象牙纸面 #FCF9F2、暖炭墨正文 #2D2A26、鼠尾草绿强调 #5E7F5A（与小团子图标呼应），
  * 16 / 27 舒展行距、柔和圆角高亮块与低刺眼暖色代码块，适合长时间阅读与整理笔记。
  */
 
 :root {
-  --theme-name: "书黎暖纸";
-  --theme-name-en: "Shuli Paper";
-  --theme-author: "书黎";
+  --theme-name: "Puff 暖纸";
+  --theme-name-en: "Puff Paper";
+  --theme-author: "Puff";
   --theme-description: "温润象牙纸面、暖炭墨正文与鼠尾草绿点缀，柔和护眼。";
   /* 块的画法：craft 或 feishu */
   --theme-base: craft;
 
-  /* 书黎基础色 */
-  --shuli-paper: #fcf9f2;
-  --shuli-surface: #f4efe4;
-  --shuli-ink: #2d2a26;
-  --shuli-muted: #787166;
-  --shuli-faint: rgba(45, 42, 38, 0.36);
-  --shuli-sage: #5e7f5a;
-  --shuli-sage-hover: #4c6b48;
-  --shuli-sage-tint: #ebf2e9;
-  --shuli-divider: rgba(45, 42, 38, 0.14);
+  /* Puff 基础色 */
+  --puff-paper: #fcf9f2;
+  --puff-surface: #f4efe4;
+  --puff-ink: #2d2a26;
+  --puff-muted: #787166;
+  --puff-faint: rgba(45, 42, 38, 0.36);
+  --puff-sage: #5e7f5a;
+  --puff-sage-hover: #4c6b48;
+  --puff-sage-tint: #ebf2e9;
+  --puff-divider: rgba(45, 42, 38, 0.14);
 
   /* 文字颜色 */
   --color-gray: #787166;
@@ -94,33 +94,33 @@
   --border-purple: #d2c2e3;
 
   /* 界面细节 */
-  --token-text-caption: var(--shuli-muted);
-  --token-text-placeholder: var(--shuli-faint);
-  --token-block-placeholder: var(--shuli-faint);
+  --token-text-caption: var(--puff-muted);
+  --token-text-placeholder: var(--puff-faint);
+  --token-block-placeholder: var(--puff-faint);
   --token-text-disabled: rgba(45, 42, 38, 0.30);
   --token-text-code: #3b3732;
-  --token-primary-500: var(--shuli-sage);
-  --token-primary-fill-1: var(--shuli-sage-tint);
-  --token-bg-overlay: var(--shuli-surface);
+  --token-primary-500: var(--puff-sage);
+  --token-primary-fill-1: var(--puff-sage-tint);
+  --token-bg-overlay: var(--puff-surface);
   --token-line-divider: rgba(45, 42, 38, 0.10);
   --token-line-border: rgba(45, 42, 38, 0.14);
   --token-fill-hover: rgba(45, 42, 38, 0.05);
   --token-fill-hover-strong: rgba(45, 42, 38, 0.08);
   --token-fill-pressed: rgba(45, 42, 38, 0.12);
-  --token-fill-turninto-active: var(--shuli-sage-tint);
+  --token-fill-turninto-active: var(--puff-sage-tint);
   --token-block-hover: rgba(94, 127, 90, 0.08);
   --token-block-selected: rgba(94, 127, 90, 0.18);
   --token-handle-active: rgba(45, 42, 38, 0.07);
   --token-size-cell: #f2ede3;
   --token-size-cell-border: #e4ded0;
   --token-size-cell-active: #9cb898;
-  --token-size-cell-disabled: var(--shuli-sage-tint);
+  --token-size-cell-disabled: var(--puff-sage-tint);
   --token-swatch-border: rgba(45, 42, 38, 0.14);
   --token-block-bg-area: rgba(45, 42, 38, 0.04);
   --token-scrollbar-thumb: rgba(45, 42, 38, 0.24);
   --token-shadow: rgba(45, 42, 38, 0.10);
   --token-code-hover-ring: rgba(94, 127, 90, 0.36);
-  --token-pinned: var(--shuli-sage);
+  --token-pinned: var(--puff-sage);
   --token-table-bar-hover: #e5dfd3;
   --token-table-bar-selected: #d3e2d0;
   --token-danger-bar: #e3716b;
@@ -132,19 +132,19 @@
   --token-sidebar-section: #5b554c;
   --token-button-border: rgba(45, 42, 38, 0.12);
   --token-code-gutter-line: #e7e1d4;
-  --token-caption: var(--shuli-muted);
-  --token-menu-highlight: var(--shuli-sage);
+  --token-caption: var(--puff-muted);
+  --token-menu-highlight: var(--puff-sage);
   --token-popover-bg: #fcfaf4;
 }
 
 .page {
-  background-color: var(--shuli-paper);
-  color: var(--shuli-ink);
+  background-color: var(--puff-paper);
+  color: var(--puff-ink);
   font-family: system-ui;
   font-size: 16px;
   line-height: 27px;
   max-width: 820px;
-  caret-color: var(--shuli-sage);
+  caret-color: var(--puff-sage);
 }
 
 ::selection {
@@ -160,7 +160,7 @@ p {
   font-size: 34px;
   line-height: 48px;
   font-weight: 600;
-  color: var(--shuli-ink);
+  color: var(--puff-ink);
 }
 
 h1 {
@@ -259,13 +259,13 @@ strong {
 }
 
 a {
-  color: var(--shuli-sage);
+  color: var(--puff-sage);
   text-decoration: underline;
   text-decoration-color: rgba(94, 127, 90, 0.42);
 }
 
 a:hover {
-  color: var(--shuli-sage-hover);
+  color: var(--puff-sage-hover);
 }
 
 code {
@@ -280,8 +280,8 @@ pre {
   font-family: ui-monospace;
   font-size: 13.5px;
   line-height: 21px;
-  color: var(--shuli-ink);
-  background-color: var(--shuli-surface);
+  color: var(--puff-ink);
+  background-color: var(--puff-surface);
   border-color: #e6dfd1;
   border-radius: 8px;
 }
@@ -294,9 +294,9 @@ pre {
 
 blockquote {
   border-left-width: 3px;
-  border-left-color: var(--shuli-sage);
+  border-left-color: var(--puff-sage);
   padding-left: 16px;
-  color: var(--shuli-muted);
+  color: var(--puff-muted);
   font-style: normal;
 }
 
@@ -305,11 +305,11 @@ ul {
 }
 
 ul li::marker {
-  color: var(--shuli-sage);
+  color: var(--puff-sage);
 }
 
 ol li::marker {
-  color: var(--shuli-sage);
+  color: var(--puff-sage);
 }
 
 .task {
@@ -319,7 +319,7 @@ ol li::marker {
 }
 
 .task:checked {
-  background-color: var(--shuli-sage);
+  background-color: var(--puff-sage);
   color: #ffffff;
 }
 
@@ -331,7 +331,7 @@ ol li::marker {
 hr {
   border-top-style: solid;
   border-top-width: 1px;
-  border-top-color: var(--shuli-divider);
+  border-top-color: var(--puff-divider);
 }
 
 table {
@@ -342,7 +342,7 @@ table {
 }
 
 th {
-  background-color: var(--shuli-surface);
+  background-color: var(--puff-surface);
 }
 
 .callout {

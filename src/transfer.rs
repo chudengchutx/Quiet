@@ -242,7 +242,7 @@ impl Workspace {
                 None => picked,
             };
             let Some(base_dir) = base_dir else { return };
-            let root_name = crate::settings::tr("书黎导出", "Shuli-Export");
+            let root_name = crate::settings::tr("Puff 导出", "Puff-Export");
             let mut target = base_dir.join(root_name);
             let mut n = 2usize;
             while target.exists() {
@@ -303,7 +303,7 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |w, cx| match res {
                 Ok(n) => {
-                    let folder = target_out.file_name().and_then(|s| s.to_str()).unwrap_or("书黎导出");
+                    let folder = target_out.file_name().and_then(|s| s.to_str()).unwrap_or("Puff 导出");
                     w.show_toast_kind(
                         ToastKind::Info,
                         &crate::localized_format!("已导出 {} 篇文档到「{}」", "Exported {} documents to \"{}\"", n, folder),
