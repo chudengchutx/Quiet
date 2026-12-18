@@ -129,6 +129,26 @@ pub fn by_id(id: &str) -> Option<&'static Emoji> {
     DATA.by_id.get(id).map(|i| &DATA.all[*i])
 }
 
+/// Fast O(1) display lookup for callout emoji strings (converts legacy/imported
+/// shortcodes like `"pushpin"` → `"📌"` without scanning TSV each frame).
+pub fn display_callout(raw: &str) -> std::borrow::Cow<'_, str> {
+    let s = raw.trim().trim_matches(':');
+    if s.is_empty() || !s.is_ascii() {
+        return std::borrow::Cow::Borrowed(s);
+    }
+    if let Some(e) = by_id(s) {
+        return std::borrow::Cow::Borrowed(e.char);
+    }
+    let norm = s.to_ascii_lowercase().replace('-', "_");
+    if let Some(e) = by_id(&norm) {
+        return std::borrow::Cow::Borrowed(e.char);
+    }
+    if s.len() > 2 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return std::borrow::Cow::Borrowed("💡");
+    }
+    std::borrow::Cow::Borrowed(s)
+}
+
 /// Search: every term must start a word of the
 /// search string; score = summed match positions (an exact id scores 0),
 /// ties by id, at most 90.

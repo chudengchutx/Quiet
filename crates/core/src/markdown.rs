@@ -91,7 +91,8 @@ impl Writer<'_> {
             BlockKind::Quote => indent(&self.blocks(&b.children), "> "),
             BlockKind::Callout { emoji, .. } => {
                 let body = self.blocks(&b.children);
-                indent(&format!("{emoji} {body}"), "> ")
+                let em = crate::emoji::resolve_callout(emoji);
+                indent(&format!("{em} {body}"), "> ")
             }
             BlockKind::Divider => "---".into(),
             BlockKind::Image { src, caption, .. } => match self.opts.assets {

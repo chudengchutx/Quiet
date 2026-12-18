@@ -75,6 +75,7 @@ fn outer_ring(color: Hsla) -> Div {
 
 /// Unsupported / preserved Raw block: Chinese-friendly card from XML label text.
 fn raw_unsupported_card(
+    id: BlockId,
     tag: &str,
     xml: &str,
     rounded: f32,
@@ -86,9 +87,11 @@ fn raw_unsupported_card(
     caption_color: Hsla,
     link_color: Hsla,
     interactive: bool,
+    read_only: bool,
     cx: &mut Context<Editor>,
 ) -> AnyElement {
     let (label, open) = fdl_core::feishu::raw_card_info(tag, xml);
+    let board_token = fdl_core::feishu::raw_board_token(tag, xml);
     let title = format!("「{label}」");
     let caption = crate::localized_format!(
         "本地版暂不支持编辑，已原样保留",
@@ -118,10 +121,32 @@ fn raw_unsupported_card(
                 .child(caption),
         );
     if interactive {
-        if let Some(url) = open {
-            card = card.child(
+        let mut actions = div().mt(px(4.)).flex().items_center().gap(px(14.));
+        let mut has_action = false;
+        if !read_only
+            && let Some(token) = board_token
+        {
+            has_action = true;
+            actions = actions.child(
                 div()
-                    .mt(px(4.))
+                    .text_size(px(caption_size))
+                    .line_height(px(line_height))
+                    .text_color(link_color)
+                    .cursor_pointer()
+                    .child(crate::settings::tr("加载画板图片", "Load whiteboard image"))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |e, _, _, cx| {
+                            cx.stop_propagation();
+                            e.load_feishu_board(id, token.clone(), cx);
+                        }),
+                    ),
+            );
+        }
+        if let Some(url) = open {
+            has_action = true;
+            actions = actions.child(
+                div()
                     .text_size(px(caption_size))
                     .line_height(px(line_height))
                     .text_color(link_color)
@@ -135,6 +160,9 @@ fn raw_unsupported_card(
                         }),
                     ),
             );
+        }
+        if has_action {
+            card = card.child(actions);
         }
     }
     card.into_any_element()
@@ -449,10 +477,11 @@ impl R<'_> {
                             .justify_center()
                             .text_size(px(20.))
                             .line_height(px(24.))
+                            .overflow_hidden()
                             .cursor_pointer()
                             .hover(|s| s.bg(Theme::fill_hover()))
                             .tip_above(crate::settings::text("点击更换图标"), None)
-                            .child(emoji.clone())
+                            .child(super::emoji::display_callout(emoji).into_owned())
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |e, _, window, cx| {
@@ -508,6 +537,7 @@ impl R<'_> {
             BlockKind::Grid => self.grid(b, env, cx),
             BlockKind::Column { .. } => self.blocks(&b.children, env, cx).into_any_element(),
             BlockKind::Raw { tag, xml } => raw_unsupported_card(
+                b.id,
                 tag,
                 xml,
                 5.,
@@ -519,6 +549,7 @@ impl R<'_> {
                 Theme::text_caption(),
                 Theme::link(),
                 !self.ghost,
+                self.ed.read_only,
                 cx,
             ),
         };
@@ -1954,10 +1985,11 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
                             .justify_center()
                             .text_size(px(20.))
                             .line_height(px(24.))
+                            .overflow_hidden()
                             .cursor_pointer()
                             .hover(|s| s.bg(Theme::fill_hover()))
                             .tip_above(crate::settings::text("点击更换图标"), None)
-                            .child(SharedString::from(emoji.clone()))
+                            .child(SharedString::from(super::emoji::display_callout(emoji).into_owned()))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |e, _, window, cx| {
@@ -1984,6 +2016,7 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
             BlockKind::Grid => self.grid(b, env, cx),
             BlockKind::Column { .. } => self.blocks(&b.children, env, cx).into_any_element(),
             BlockKind::Raw { tag, xml } => raw_unsupported_card(
+                b.id,
                 tag,
                 xml,
                 8.,
@@ -1995,6 +2028,7 @@ pub(super) fn block_feishu(&self, b: &Block, siblings: &[Block], idx: usize, env
                 Theme::text_caption(),
                 Theme::link(),
                 !self.ghost,
+                self.ed.read_only,
                 cx,
             ),
         };

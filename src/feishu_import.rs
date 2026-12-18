@@ -3,7 +3,7 @@
 
 use anyhow::{bail, Context, Result};
 use fdl_core::feishu::{
-    document_from_blocks, parse_doc_url, ApiBlock, DocumentMeta, MapOptions,
+    document_from_blocks, parse_doc_url, ApiBlock, BoardAsset, DocumentMeta, MapOptions,
 };
 use fdl_core::feishu::types::{ApiEnvelope, BlocksData, DocumentData};
 use fdl_core::model::Document;
@@ -229,6 +229,211 @@ pub fn download_media_token(
     let path = assets_dir.join(&name);
     std::fs::write(&path, &bytes)?;
     Ok(path)
+}
+
+/// Detect image file extension from magic bytes (rejecting JSON error bodies).
+fn image_ext_from_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        Some("jpg")
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        Some("gif")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
+}
+
+/// Export one Feishu whiteboard (`board.token`) as a preview image into `assets_dir`.
+/// Exported whiteboard image on disk + initial display dimensions.
+#[derive(Clone, Debug)]
+pub struct BoardImage {
+    pub path: PathBuf,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+}
+
+/// Tight bounding box `[x0, y0, x1, y1)` of non-white content in a whiteboard export.
+pub fn board_content_bounds(im: &image::RgbImage) -> Option<(u32, u32, u32, u32)> {
+    let (w, h) = im.dimensions();
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (w, h, 0u32, 0u32);
+    for (x, y, px) in im.enumerate_pixels() {
+        if px[0] < 245 || px[1] < 245 || px[2] < 245 {
+            if x < min_x { min_x = x; }
+            if y < min_y { min_y = y; }
+            if x + 1 > max_x { max_x = x + 1; }
+            if y + 1 > max_y { max_y = y + 1; }
+        }
+    }
+    (min_x < max_x && min_y < max_y).then_some((min_x, min_y, max_x, max_y))
+}
+
+/// Comfortable initial display size for an exported whiteboard (Feishu exports at ~2x Retina).
+/// Wide landscape boards fill the column responsively (`None`); tall portrait boards cap height
+/// so they fit comfortably on one screen without taking over the document.
+pub fn board_display_size(pixel_w: f32, pixel_h: f32) -> (Option<f32>, Option<f32>) {
+    const MAX_BOARD_H: f32 = 560.;
+    const FULL_COL_W: f32 = 760.;
+    if pixel_w <= 0. || pixel_h <= 0. {
+        return (None, None);
+    }
+    let (lw, lh) = (pixel_w / 2., pixel_h / 2.);
+    if lh > MAX_BOARD_H {
+        let s = MAX_BOARD_H / lh;
+        return (Some((lw * s).round().max(120.)), Some(MAX_BOARD_H));
+    }
+    if lw < FULL_COL_W {
+        return (Some(lw.round().max(120.)), Some(lh.round().max(32.)));
+    }
+    (None, None)
+}
+
+/// Trim Feishu's padded 2560×2560 white canvas down to content + clean 24px margin as PNG.
+fn trim_whiteboard_image(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    let im = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?
+        .to_rgb8();
+    let (x0, y0, x1, y1) = board_content_bounds(&im)?;
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    const PAD: u32 = 24;
+    let (ow, oh) = (cw + PAD * 2, ch + PAD * 2);
+    let mut out = image::RgbImage::from_pixel(ow, oh, image::Rgb([255, 255, 255]));
+    for y in 0..ch {
+        for x in 0..cw {
+            out.put_pixel(x + PAD, y + PAD, *im.get_pixel(x0 + x, y0 + y));
+        }
+    }
+    let mut png = Vec::new();
+    image::DynamicImage::ImageRgb8(out)
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some((png, ow, oh))
+}
+
+pub fn download_board_image(
+    token: &str,
+    auth: &FeishuAuth,
+    host: &str,
+    assets_dir: &Path,
+) -> Result<BoardImage> {
+    let token = token.trim();
+    if token.is_empty() {
+        bail!("空的画板 token");
+    }
+    if auth.access_token.is_empty() {
+        bail!("尚未登录飞书，请先在设置里完成授权");
+    }
+    std::fs::create_dir_all(assets_dir)?;
+    let base = api_base(host);
+    let url = format!("{base}/board/v1/whiteboards/{}/download_as_image", urlencoding_lite(token));
+    let bytes = curl_bytes(&url, &auth.access_token)?;
+    if bytes.is_empty() {
+        bail!("画板图片为空");
+    }
+    let Some(ext) = image_ext_from_bytes(&bytes) else {
+        if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+            let code = v.get("code").and_then(|c| c.as_i64()).unwrap_or(-1);
+            let msg = v.get("msg").and_then(|m| m.as_str()).unwrap_or("unknown");
+            bail!("飞书画板 API: {msg} ({code})");
+        }
+        bail!("画板返回内容不是有效图片");
+    };
+    if let Some((png, w, h)) = trim_whiteboard_image(&bytes) {
+        let name = format!("board_{}.png", safe_name(token));
+        let path = assets_dir.join(&name);
+        std::fs::write(&path, &png)?;
+        let (width, height) = board_display_size(w as f32, h as f32);
+        return Ok(BoardImage { path, width, height });
+    }
+    let name = format!("board_{}.{ext}", safe_name(token));
+    let path = assets_dir.join(&name);
+    std::fs::write(&path, &bytes)?;
+    let dims = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|r| r.into_dimensions().ok());
+    let (width, height) = dims.map(|(w, h)| board_display_size(w as f32, h as f32)).unwrap_or((None, None));
+    Ok(BoardImage { path, width, height })
+}
+
+/// Export preview images for all embedded Feishu whiteboards (block_type == 43).
+fn download_boards(
+    blocks: &[ApiBlock],
+    auth: &FeishuAuth,
+    host: &str,
+    assets_dir: &Path,
+    on_progress: Option<&ProgressFn>,
+) -> HashMap<String, BoardAsset> {
+    let mut tokens: Vec<String> = Vec::new();
+    for b in blocks {
+        if b.block_type == 43
+            && let Some(board) = &b.board
+            && !board.token.trim().is_empty()
+        {
+            tokens.push(board.token.trim().to_string());
+        }
+    }
+    tokens.sort();
+    tokens.dedup();
+    let n = tokens.len();
+    if n == 0 {
+        return HashMap::new();
+    }
+    report(
+        on_progress,
+        &crate::localized_format!("正在导出画板 0/{}…", "Exporting whiteboard 0/{}…", n),
+    );
+    const WORKERS: usize = 5;
+    let queue: Mutex<std::vec::IntoIter<String>> = Mutex::new(tokens.into_iter());
+    let out: Mutex<HashMap<String, BoardAsset>> = Mutex::new(HashMap::new());
+    let done = AtomicUsize::new(0);
+    let workers = WORKERS.min(n).max(1);
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            let queue = &queue;
+            let out = &out;
+            let done = &done;
+            scope.spawn(move || {
+                loop {
+                    let next = {
+                        let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+                        q.next()
+                    };
+                    let Some(tok) = next else { break };
+                    match download_board_image(&tok, auth, host, assets_dir) {
+                        Ok(img) => {
+                            out.lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .insert(tok, BoardAsset {
+                                    path: img.path.to_string_lossy().to_string(),
+                                    width: img.width,
+                                    height: img.height,
+                                });
+                        }
+                        Err(e) => eprintln!("feishu board {tok}: {e:#}"),
+                    }
+                    let i = done.fetch_add(1, Ordering::Relaxed) + 1;
+                    report(
+                        on_progress,
+                        &crate::localized_format!(
+                            "正在导出画板 {}/{}…",
+                            "Exporting whiteboard {}/{}…",
+                            i,
+                            n
+                        ),
+                    );
+                }
+            });
+        }
+    });
+
+    out.into_inner().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Download media tokens referenced by image/file blocks (and optional extras
@@ -513,9 +718,10 @@ pub fn import_from_url(
         );
     }
     let media = download_media(&blocks, &auth, &doc_ref.host, assets_dir, &extra)?;
+    let boards = download_boards(&blocks, &auth, &doc_ref.host, assets_dir, on_progress);
     let sheets = fetch_sheet_values(&blocks, &auth, &doc_ref.host, on_progress);
     report(on_progress, "正在整理文档…");
-    let opts = MapOptions { media, sheets };
+    let opts = MapOptions { media, sheets, boards };
     Ok(document_from_blocks(&meta, &blocks, &opts))
 }
 
@@ -569,7 +775,7 @@ pub fn fetch_tenant_token(app_id: &str, app_secret: &str, host: &str) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::feishu_media_token;
+    use super::{board_content_bounds, board_display_size, feishu_media_token};
 
     #[test]
     fn parses_feishu_token_src() {
@@ -578,5 +784,23 @@ mod tests {
         assert_eq!(feishu_media_token("feishu-token:"), None);
         assert_eq!(feishu_media_token("https://example.com/a.png"), None);
         assert_eq!(feishu_media_token("/abs/path.png"), None);
+    }
+
+    #[test]
+    fn board_sizing_and_bounds() {
+        let mut im = image::RgbImage::from_pixel(100, 100, image::Rgb([255, 255, 255]));
+        assert_eq!(board_content_bounds(&im), None);
+        im.put_pixel(10, 5, image::Rgb([30, 80, 200]));
+        im.put_pixel(80, 20, image::Rgb([30, 80, 200]));
+        assert_eq!(board_content_bounds(&im), Some((10, 5, 81, 21)));
+
+        // Wide horizontal flowchart fills column responsively.
+        assert_eq!(board_display_size(2514., 217.), (None, None));
+        // Tall vertical flowchart caps height to 560px with matching width.
+        let (w, h) = board_display_size(879., 1693.);
+        assert_eq!(h, Some(560.));
+        assert!(w.unwrap() > 280. && w.unwrap() < 305., "{w:?}");
+        // Compact diagram renders at logical 1x size instead of stretching.
+        assert_eq!(board_display_size(600., 400.), (Some(300.), Some(200.)));
     }
 }

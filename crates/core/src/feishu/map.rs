@@ -10,6 +10,14 @@ use crate::feishu::types::{
 use serde_json::Value;
 use std::collections::HashMap;
 
+/// Exported whiteboard preview image path + optional initial display size.
+#[derive(Clone, Debug, Default)]
+pub struct BoardAsset {
+    pub path: String,
+    pub width: Option<f32>,
+    pub height: Option<f32>,
+}
+
 /// How media tokens become local paths. The app fills this after download.
 #[derive(Clone, Debug, Default)]
 pub struct MapOptions {
@@ -17,6 +25,8 @@ pub struct MapOptions {
     pub media: HashMap<String, String>,
     /// Prefetched sheet values keyed by Feishu `block_id` (rows of display strings).
     pub sheets: HashMap<String, Vec<Vec<String>>>,
+    /// Exported whiteboard preview images keyed by Feishu `board.token`.
+    pub boards: HashMap<String, BoardAsset>,
 }
 
 /// Build a `Document` from the document meta and the flat blocks list.
@@ -123,6 +133,7 @@ fn map_block(b: &ApiBlock, by_id: &HashMap<&str, &ApiBlock>, opts: &MapOptions) 
             }
             vec![Block::new(BlockKind::Quote, RichText::plain("")).with_children(kids)]
         }
+        43 => vec![board_block(b, opts)],
         _ => vec![raw_block(b)],
     }
 }
@@ -171,7 +182,10 @@ fn code_block(b: &ApiBlock) -> Block {
 
 fn callout(b: &ApiBlock, by_id: &HashMap<&str, &ApiBlock>, opts: &MapOptions) -> Block {
     let c = b.callout.as_ref();
-    let emoji = c.map(|c| c.emoji_id.clone()).filter(|s| !s.is_empty()).unwrap_or_else(|| "💡".into());
+    let emoji = c
+        .map(|c| crate::emoji::resolve_callout(&c.emoji_id).into_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "💡".into());
     let bg = c.and_then(|c| callout_color(c.background_color)).map(ColorName);
     let border = c.and_then(|c| callout_color(c.border_color)).map(ColorName);
     let text_color = c.and_then(|c| callout_color(c.text_color)).map(ColorName);
@@ -343,6 +357,27 @@ fn apply_table_merge_info(rows: &mut [Vec<TableCell>], merge_info: &[crate::feis
     }
 }
 
+fn board_block(b: &ApiBlock, opts: &MapOptions) -> Block {
+    if let Some(token) = b.board.as_ref().map(|x| x.token.trim()).filter(|t| !t.is_empty())
+        && let Some(asset) = opts.boards.get(token)
+    {
+        let mut block = Block::new(
+            BlockKind::Image {
+                src_kind: "path".into(),
+                src: asset.path.clone(),
+                width: asset.width,
+                height: asset.height,
+                caption: None,
+                crop: None,
+            },
+            RichText::plain(""),
+        );
+        block.align = Align::Center;
+        return block;
+    }
+    raw_block(b)
+}
+
 fn sheet_block(b: &ApiBlock, opts: &MapOptions) -> Block {
     if let Some(rows) = opts.sheets.get(&b.block_id) {
         if !rows.is_empty() {
@@ -474,6 +509,16 @@ pub fn raw_card_info(tag: &str, xml: &str) -> (String, Option<String>) {
         u.starts_with("http://") || u.starts_with("https://")
     });
     (label, open)
+}
+
+/// Extract the Feishu whiteboard token from a preserved `<feishu-board>` Raw block.
+pub fn raw_board_token(tag: &str, xml: &str) -> Option<String> {
+    if tag != "feishu-board" && tag != "whiteboard" {
+        return None;
+    }
+    crate::docxml::raw_attr(xml, "token")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
 }
 
 fn raw_block(b: &ApiBlock) -> Block {
@@ -1086,7 +1131,8 @@ mod tests {
             title: "T".into(),
             ..Default::default()
         };
-        let doc = document_from_blocks(&meta, &[page, board], &MapOptions::default());
+        let blocks = [page, board];
+        let doc = document_from_blocks(&meta, &blocks, &MapOptions::default());
         let BlockKind::Raw { tag, xml } = &doc.blocks[0].kind else {
             panic!("expected Raw");
         };
@@ -1098,6 +1144,24 @@ mod tests {
         let (card, open) = raw_card_info(tag, xml);
         assert_eq!(card, "飞书画板");
         assert!(open.is_none());
+        assert_eq!(raw_board_token(tag, xml).as_deref(), Some("BOARDTOK"));
+
+        let mut opts = MapOptions::default();
+        opts.boards.insert(
+            "BOARDTOK".into(),
+            BoardAsset { path: "/tmp/board_BOARDTOK.png".into(), width: Some(320.), height: Some(560.) },
+        );
+        let doc2 = document_from_blocks(&meta, &blocks, &opts);
+        match &doc2.blocks[0].kind {
+            BlockKind::Image { src_kind, src, width, height, .. } => {
+                assert_eq!(src_kind, "path");
+                assert_eq!(src, "/tmp/board_BOARDTOK.png");
+                assert_eq!(*width, Some(320.));
+                assert_eq!(*height, Some(560.));
+                assert_eq!(doc2.blocks[0].align, Align::Center);
+            }
+            other => panic!("expected Image, got {other:?}"),
+        }
     }
 
     #[test]

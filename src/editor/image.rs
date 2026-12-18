@@ -146,6 +146,8 @@ struct Lightbox {
 
 pub struct ImageUi {
     dims: RefCell<HashMap<PathBuf, Option<(f32, f32)>>>,
+    /// Cached auto-trim crop + display size for legacy untrimmed 2560×2560 `board_*` exports.
+    board_auto: RefCell<HashMap<PathBuf, Option<([f32; 4], (Option<f32>, Option<f32>))>>>,
     /// Box of every image drawn this frame (window coordinates).
     pub(super) boxes: Rc<RefCell<HashMap<BlockId, Bounds<Pixels>>>>,
     /// Width of the column each image was last laid out in.
@@ -173,6 +175,7 @@ impl ImageUi {
     pub fn new(cx: &mut App) -> Self {
         ImageUi {
             dims: RefCell::default(),
+            board_auto: RefCell::default(),
             boxes: Rc::default(),
             containers: RefCell::default(),
             hover: None,
@@ -246,6 +249,56 @@ impl ImageUi {
             Src::Local(p) => Some(p),
             _ => None,
         }
+    }
+
+    /// Auto-detect content bounds for legacy untrimmed square `board_*` exports (2560×2560).
+    fn board_auto(&self, p: &Path, natural: Option<(f32, f32)>) -> Option<([f32; 4], (Option<f32>, Option<f32>))> {
+        let name = p.file_name().and_then(|s| s.to_str())?;
+        if !name.starts_with("board_") {
+            return None;
+        }
+        let (nw, nh) = natural?;
+        if nw < 2000. || nh < 2000. || (nw - nh).abs() > 2. {
+            return None;
+        }
+        if let Some(hit) = self.board_auto.borrow().get(p) {
+            return *hit;
+        }
+        let detected = image::ImageReader::open(p)
+            .ok()
+            .and_then(|r| r.with_guessed_format().ok())
+            .and_then(|r| r.decode().ok())
+            .and_then(|im| {
+                let rgb = im.to_rgb8();
+                let (w, h) = rgb.dimensions();
+                let (x0, y0, x1, y1) = crate::feishu_import::board_content_bounds(&rgb)?;
+                const PAD: u32 = 24;
+                let (cx0, cy0) = (x0.saturating_sub(PAD), y0.saturating_sub(PAD));
+                let (cx1, cy1) = ((x1 + PAD).min(w), (y1 + PAD).min(h));
+                let crop = [cx0 as f32 / w as f32, cy0 as f32 / h as f32, cx1 as f32 / w as f32, cy1 as f32 / h as f32];
+                let disp = crate::feishu_import::board_display_size((cx1 - cx0) as f32, (cy1 - cy0) as f32);
+                Some((crop, disp))
+            });
+        self.board_auto.borrow_mut().insert(p.to_path_buf(), detected);
+        detected
+    }
+
+    fn effective_layout(
+        &self,
+        p: Option<&Path>,
+        width: Option<f32>,
+        height: Option<f32>,
+        crop: Option<[f32; 4]>,
+        natural: Option<(f32, f32)>,
+    ) -> (Option<f32>, Option<f32>, Option<[f32; 4]>) {
+        if crop.is_none()
+            && let Some(p) = p
+            && let Some((auto_crop, (aw, ah))) = self.board_auto(p, natural)
+        {
+            let (w, h) = if width.is_none() && height.is_none() { (aw, ah) } else { (width, height) };
+            return (w, h, Some(auto_crop));
+        }
+        (width, height, crop)
     }
 }
 
@@ -408,11 +461,12 @@ impl R<'_> {
             ui.containers.borrow_mut().insert(id, container);
         }
         let source = ui.resolve(src);
-        let natural = match &source {
-            Src::Local(p) => ui.dims(p),
-            _ => None,
+        let (local_p, natural) = match &source {
+            Src::Local(p) => (Some(p.as_path()), ui.dims(p)),
+            _ => (None, None),
         };
-        let g = geometry(*width, *height, *crop, natural, container);
+        let (ew, eh, ecrop) = ui.effective_layout(local_p, *width, *height, *crop, natural);
+        let g = geometry(ew, eh, ecrop, natural, container);
         let cropping = !self.ghost && ui.crop.as_ref().is_some_and(|c| c.id == id);
         let (bw, bh) = if cropping { crop_display(&g, container) } else { (g.w, g.h) };
         let active = !self.ghost && ed.image_active(id, self.focused);
@@ -702,8 +756,10 @@ impl Editor {
     fn image_geo(&self, id: BlockId) -> Option<(Geo, f32)> {
         let BlockKind::Image { src, width, height, crop, .. } = self.core.kind_of(id)? else { return None };
         let container = self.img.containers.borrow().get(&id).copied().unwrap_or(self.content_width());
-        let natural = self.img.local(src).and_then(|p| self.img.dims(&p));
-        Some((geometry(*width, *height, *crop, natural, container), container))
+        let local = self.img.local(src);
+        let natural = local.as_deref().and_then(|p| self.img.dims(p));
+        let (ew, eh, ecrop) = self.img.effective_layout(local.as_deref(), *width, *height, *crop, natural);
+        Some((geometry(ew, eh, ecrop, natural, container), container))
     }
 
     /// Row keys that change with the image UI: the empty description shown
@@ -809,6 +865,59 @@ impl Editor {
                             crate::settings::text("尚未配置飞书凭证，无法重新下载")
                         } else {
                             crate::settings::text("图片重新下载失败")
+                        };
+                        e.toast(toast, cx);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Download a Feishu whiteboard image and replace the `<feishu-board>` Raw card in place.
+    pub(super) fn load_feishu_board(&mut self, id: BlockId, token: String, cx: &mut Context<Self>) {
+        self.toast(crate::settings::tr("正在加载画板图片…", "Loading whiteboard image…"), cx);
+        let root = Store::root_dir();
+        let assets = Store::assets_dir();
+        let host = "feishu.cn".to_string();
+        let task = cx.background_executor().spawn(async move {
+            let auth = crate::feishu_import::load_auth(&root);
+            crate::feishu_import::prepare_auth(&auth, &host).and_then(|auth| {
+                crate::feishu_import::download_board_image(&token, &auth, &host, &assets)
+            })
+            .map_err(|e| format!("{e:#}"))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |e, cx| {
+                match result {
+                    Ok(board) => {
+                        e.core.checkpoint(EditKind::Other);
+                        if let Some(b) = e.core.block_mut(id) {
+                            b.kind = BlockKind::Image {
+                                src_kind: "path".into(),
+                                src: board.path.to_string_lossy().to_string(),
+                                width: board.width,
+                                height: board.height,
+                                caption: None,
+                                crop: None,
+                            };
+                            b.align = crate::model::Align::Center;
+                        }
+                        e.img.generation += 1;
+                        if e.core.dirty {
+                            e.core.dirty = false;
+                            cx.emit(EditorEvent::Changed);
+                        }
+                        e.toast(crate::settings::tr("画板图片已加载", "Whiteboard image loaded"), cx);
+                        cx.notify();
+                    }
+                    Err(msg) => {
+                        let toast = if msg.contains("尚未配置") || msg.contains("尚未登录") || msg.contains("feishu-auth") {
+                            crate::settings::tr("尚未配置飞书凭证，无法加载画板", "Feishu credentials not configured")
+                        } else {
+                            crate::settings::tr("画板图片加载失败（请检查飞书应用是否开通画板读取权限）", "Failed to load whiteboard image")
                         };
                         e.toast(toast, cx);
                         cx.notify();
@@ -1292,10 +1401,12 @@ impl Editor {
 
     /// Path, crop and pixel size of the visible part of image `id`.
     fn lb_source(&self, id: BlockId) -> Option<(PathBuf, [f32; 4], f32, f32)> {
-        let BlockKind::Image { src, crop, .. } = self.core.kind_of(id)? else { return None };
+        let BlockKind::Image { src, width, height, crop, .. } = self.core.kind_of(id)? else { return None };
         let p = self.img.local(src)?;
-        let c = valid_crop(*crop).unwrap_or(FULL);
-        let (w, h) = match self.img.dims(&p) {
+        let natural = self.img.dims(&p);
+        let (_, _, ecrop) = self.img.effective_layout(Some(&p), *width, *height, *crop, natural);
+        let c = valid_crop(ecrop).unwrap_or(FULL);
+        let (w, h) = match natural {
             Some((w, h)) => (w * (c[2] - c[0]), h * (c[3] - c[1])),
             None => self.image_geo(id).map(|(g, _)| (g.w, g.h))?,
         };

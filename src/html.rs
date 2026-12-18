@@ -199,7 +199,7 @@ impl Writer<'_> {
                     "<div class=\"callout\" style=\"background:{};border-color:{};{color}\"><span class=\"em\">{}</span><div class=\"cb\">",
                     css(fill),
                     css(line),
-                    esc(emoji)
+                    esc(&fdl_core::emoji::resolve_callout(emoji))
                 );
                 self.blocks(&b.children, depth, out);
                 out.push_str("</div></div>");
